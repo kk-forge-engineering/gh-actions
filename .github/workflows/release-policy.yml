@@ -9,10 +9,6 @@ on:
       changelog-path:
         required: true
         type: string
-      artifact-pathspecs:
-        description: Git pathspecs for the artifact, one per line
-        required: true
-        type: string
       ci-workflow:
         description: The caller's workflow filename, used to verify a successful push on the exact base
         required: true
@@ -49,7 +45,6 @@ jobs:
         env:
           VERSION_PATH: ${{ inputs.version-path }}
           CHANGELOG_PATH: ${{ inputs.changelog-path }}
-          ARTIFACT_PATHSPECS: ${{ inputs.artifact-pathspecs }}
           CI_WORKFLOW: ${{ inputs.ci-workflow }}
           TAG_PREFIX: ${{ inputs.tag-prefix }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -77,27 +72,29 @@ jobs:
           done
           [[ $VERSION_PATH != "$CHANGELOG_PATH" && $CI_WORKFLOW =~ ^[A-Za-z0-9_.-]+\.ya?ml$ &&
              $TAG_PREFIX =~ ^([a-z0-9][a-z0-9._-]*)?$ ]] || fail "Invalid release policy inputs"
-          pathspecs=()
-          while IFS= read -r path; do
-            if [[ -n $path ]]; then pathspecs+=("$path"); fi
-          done <<<"$ARTIFACT_PATHSPECS"
-          (( ${#pathspecs[@]} > 0 )) || fail "Declare the artifact's inputs"
-          [[ -n $(git ls-files -- "${pathspecs[@]}") ]] || fail "The artifact pathspecs match no tracked inputs"
-          artifact_diff() {
-            git diff --no-renames --name-only "$1" "$head" -- "${pathspecs[@]}" \
-              ":(exclude,literal)$VERSION_PATH" ":(exclude,literal)$CHANGELOG_PATH"
+          changed_paths=$(mktemp "$RUNNER_TEMP/release-paths.XXXXXXXX")
+          trap 'rm -f -- "$changed_paths"' EXIT
+          classify_changes() {
+            local path
+            # Keep rename endpoints and read raw paths only after Git exits successfully.
+            git diff --no-renames --ignore-submodules=none --name-only -z "$1" "$head" -- >"$changed_paths" ||
+              fail "Could not compare release paths"
+            changes=none
+            while IFS= read -r -d '' path; do
+              case "$path" in
+                "$VERSION_PATH"|"$CHANGELOG_PATH") changes=metadata ;;
+                *) changes=tracked; return ;;
+              esac
+            done <"$changed_paths"
           }
+          classify_changes "$base"
+          base_changes=$changes
           old_version=$(git show "$base:$VERSION_PATH")
           version=$(git show "$head:$VERSION_PATH")
           semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
           [[ $old_version =~ $semver && $version =~ $semver ]] || fail "VERSION must contain one X.Y.Z line"
           tag="${TAG_PREFIX}v$version"
           tag_commit=$(git rev-parse -q --verify "refs/tags/$tag^{commit}" || true)
-          changed=$(git diff --no-renames --name-only "$base" "$head")
-          metadata_only=true
-          while IFS= read -r path; do
-            [[ $path == "$VERSION_PATH" || $path == "$CHANGELOG_PATH" ]] || metadata_only=false
-          done <<<"$changed"
 
           section() {
             awk -v heading="$2" '
@@ -106,7 +103,7 @@ jobs:
             ' <<<"$1"
           }
           if [[ $version != "$old_version" ]]; then
-            [[ $metadata_only == true ]] || fail "Raise VERSION in a separate PR with only VERSION and CHANGELOG.md"
+            [[ $base_changes == metadata ]] || fail "Raise VERSION in a separate PR with only VERSION and CHANGELOG.md"
             [[ $(printf '%s\n' "$old_version" "$version" | sort -V | tail -1) == "$version" ]] || fail "VERSION must increase"
             [[ -z $tag_commit || $tag_commit == "$head" ]] || fail "Release tag $tag already points to another commit"
             before=$(git show "$base:$CHANGELOG_PATH")
@@ -135,7 +132,7 @@ jobs:
               echo "release-version=$version" >>"$GITHUB_OUTPUT"
             fi
           elif [[ $GITHUB_EVENT_NAME == pull_request ]]; then
-            if [[ -n $(artifact_diff "$base") ]] && ! jq -e 'any(.pull_request.labels[]?; .name == "без записи")' "$GITHUB_EVENT_PATH" >/dev/null; then
+            if [[ $base_changes == tracked ]] && ! jq -e 'any(.pull_request.labels[]?; .name == "без записи")' "$GITHUB_EVENT_PATH" >/dev/null; then
               before=$(git show "$base:$CHANGELOG_PATH" 2>/dev/null || true)
               after=$(git show "$head:$CHANGELOG_PATH" 2>/dev/null || true)
               grep -Fxq "## [Unreleased]" <<<"$after" || fail "Add the Unreleased section or label this PR «без записи»"
@@ -154,8 +151,11 @@ jobs:
               done < <(git tag --merged "$head" --list "${TAG_PREFIX}v*" --sort=-version:refname)
               if [[ -z $latest_tag ]]; then
                 echo "No published tag for this artifact." >>"$GITHUB_STEP_SUMMARY"
-              elif [[ -n $(artifact_diff "refs/tags/$latest_tag") ]]; then
-                echo "есть невыпущенные изменения с $latest_tag" >>"$GITHUB_STEP_SUMMARY"
+              else
+                classify_changes "refs/tags/$latest_tag"
+                if [[ $changes == tracked ]]; then
+                  echo "есть невыпущенные изменения с $latest_tag" >>"$GITHUB_STEP_SUMMARY"
+                fi
               fi
               if [[ -n $tag_commit ]] && ! grep -Fxq -- "$tag" <<<"$published"; then
                 echo "Release $tag has a tag but no published GitHub Release." >>"$GITHUB_STEP_SUMMARY"
@@ -165,7 +165,7 @@ jobs:
             fi
           fi
 
-          if [[ $metadata_only == true && -n $changed && $(git rev-parse HEAD^1) == "$base" ]]; then
+          if [[ $base_changes == metadata && $(git rev-parse HEAD^1) == "$base" ]]; then
             if verified=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$CI_WORKFLOW/runs" \
               -f branch="$DEFAULT_BRANCH" -f event=push -f head_sha="$base" -f status=success \
               --jq '.workflow_runs[] | select(.conclusion == "success") | .head_sha' 2>/dev/null) &&

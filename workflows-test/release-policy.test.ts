@@ -17,11 +17,18 @@ const fixture = (t: { after: (cleanup: () => void) => void }) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'release-policy-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const git = (...args: string[]): string => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
-  const put = (name: string, value: string) => writeFileSync(path.join(dir, name), value);
-  const commit = () => {
-    git('add', 'VERSION', 'CHANGELOG.md', 'src');
+  const put = (name: string, value: string) => {
+    const file = path.join(dir, name);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, value);
+  };
+  const commitIndex = () => {
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'test');
     return git('rev-parse', 'HEAD');
+  };
+  const commit = (...paths: string[]) => {
+    git('add', '-A', '--', 'VERSION', 'CHANGELOG.md', 'src', ...paths);
+    return commitIndex();
   };
   git('init', '-qb', 'main');
   mkdirSync(path.join(dir, 'src'));
@@ -61,7 +68,7 @@ const fixture = (t: { after: (cleanup: () => void) => void }) => {
         GITHUB_SHA: git('rev-parse', 'HEAD'), GITHUB_REF: 'refs/heads/main', DEFAULT_BRANCH: 'main',
         GITHUB_OUTPUT: path.join(dir, 'out'), GITHUB_STEP_SUMMARY: path.join(dir, 'summary'),
         GITHUB_REPOSITORY: 'owner/repo', VERSION_PATH: 'VERSION', CHANGELOG_PATH: 'CHANGELOG.md',
-        ARTIFACT_PATHSPECS: 'src/', CI_WORKFLOW: 'ci.yml', TAG_PREFIX: '',
+        CI_WORKFLOW: 'ci.yml', TAG_PREFIX: '',
         VERIFIED: options.verified ?? '', EXPECTED_BASE: base, EVENT_BASE: base,
         VERIFIED_BASE: options.verified ?? '', RUNNER_TEMP: dir, GITHUB_API_URL: 'https://api.example.test',
         ...options.env,
@@ -71,7 +78,8 @@ const fixture = (t: { after: (cleanup: () => void) => void }) => {
       outputs: readFileSync(path.join(dir, 'out'), 'utf8'), summary: readFileSync(path.join(dir, 'summary'), 'utf8'),
       calls: readFileSync(path.join(dir, 'calls'), 'utf8') };
   };
-  return { git, put, commit, run, prior, read: (file: string) => readFileSync(path.join(dir, file), 'utf8') };
+  const makeExecutable = (file: string) => execFileSync('chmod', ['+x', path.join(dir, file)]);
+  return { git, put, commit, commitIndex, run, prior, makeExecutable, read: (file: string) => readFileSync(path.join(dir, file), 'utf8') };
 };
 
 test('an ordinary source PR needs an entry or its explicit label, then main reports unreleased code', (t) => {
@@ -91,6 +99,93 @@ test('an ordinary source PR needs an entry or its explicit label, then main repo
   assert.equal(main.status, 0, main.text);
   assert.match(main.summary, /есть невыпущенные изменения с v1\.2\.11/);
   assert.doesNotMatch(main.outputs, /release=true/);
+});
+
+test('tracked docs, workflows, tests and fixtures count wherever they are kept', (t) => {
+  const repo = fixture(t);
+  repo.put('Dockerfile', 'FROM scratch\nCOPY README.md /README.md\nCOPY fixtures/example.json /example.json\n');
+  repo.put('README.md', 'Packaged instructions\n');
+  repo.put('fixtures/example.json', '{}\n');
+  const base = repo.commit('Dockerfile', 'README.md', 'fixtures');
+  repo.git('tag', '-f', 'v1.2.11', base);
+  for (const file of [
+    'README.md', '.github/workflows/release.yml', 'src/server_test.go', 'src/widget.unit.test.ts',
+    'fixtures/example.json', 'other/VERSION', 'other/CHANGELOG.md', 'support notes\nnext line.txt',
+  ]) {
+    repo.put(file, 'changed\n');
+    repo.commit(file);
+    const pr = repo.run({base});
+    assert.equal(pr.status, 1, file);
+    assert.match(pr.text, /Add an Unreleased entry/, file);
+    assert.equal(repo.run({base, labels: ['без записи']}).status, 0, file);
+    const main = repo.run({base, event: 'push', verified: base});
+    assert.equal(main.status, 0, main.text);
+    assert.match(main.summary, /есть невыпущенные изменения с v1\.2\.11/, file);
+    assert.doesNotMatch(main.outputs, /verified-base=/, file);
+    repo.git('reset', '--hard', base);
+  }
+});
+
+test('deletions, mode changes, gitlinks and both sides of metadata renames count', (t) => {
+  const repo = fixture(t);
+  repo.put('README.md', 'Packaged instructions\n');
+  const base = repo.commit('README.md');
+  repo.git('config', 'diff.ignoreSubmodules', 'all');
+  for (const args of [
+    ['rm', 'README.md'],
+    ['update-index', '--chmod=+x', 'README.md'],
+    ['update-index', '--add', '--cacheinfo', `160000,${base},dep`],
+    ['mv', '-f', 'README.md', 'CHANGELOG.md'],
+    ['mv', '-f', 'CHANGELOG.md', 'README.md'],
+  ]) {
+    repo.git(...args);
+    // git add would reset the staged executable bit to the mode of the file on disk.
+    repo.commitIndex();
+    const pr = repo.run({base});
+    assert.equal(pr.status, 1, args.join(' '));
+    assert.match(pr.text, /Add (an Unreleased entry|the Unreleased section)/, args.join(' '));
+    repo.git('reset', '--hard', base);
+  }
+});
+
+test('only the configured nested metadata paths qualify for CI reuse', (t) => {
+  const repo = fixture(t);
+  const env = {VERSION_PATH: 'apps/backend/VERSION', CHANGELOG_PATH: 'CHANGELOG.md'};
+  repo.put(env.VERSION_PATH, '1.2.11\n');
+  const base = repo.commit(env.VERSION_PATH);
+  repo.put(env.CHANGELOG_PATH, unreleased);
+  repo.commit();
+  const metadata = repo.run({base, verified: base, env});
+  assert.equal(metadata.status, 0, metadata.text);
+  assert.match(metadata.outputs, new RegExp(`verified-base=${base}`));
+  repo.git('reset', '--hard', base);
+  repo.put('VERSION', '1.2.12\n');
+  repo.commit();
+  const otherVersion = repo.run({base, verified: base, env});
+  assert.equal(otherVersion.status, 1, otherVersion.text);
+  assert.match(otherVersion.text, /Add an Unreleased entry/);
+  assert.equal(otherVersion.outputs, 'release=false\n');
+});
+
+test('an unsuccessful diff never proves a clean tree, even after partial output', (t) => {
+  const repo = fixture(t);
+  repo.put('CHANGELOG.md', unreleased);
+  repo.commit();
+  repo.put('bin/git', [
+    '#!/usr/bin/env bash',
+    'if [[ $1 == diff && $* == *"$FAIL_COMPARISON"* ]]; then',
+    '  printf "CHANGELOG.md\\0"',
+    '  exit 2',
+    'fi',
+    'exec /usr/bin/env PATH="${PATH#*:}" git "$@"',
+  ].join('\n'));
+  repo.makeExecutable('bin/git');
+  for (const [event, comparison] of [['pull_request', repo.prior], ['push', 'refs/tags/v1.2.11']] as const) {
+    const result = repo.run({event, verified: repo.prior, env: {FAIL_COMPARISON: comparison}});
+    assert.equal(result.status, 1, result.text);
+    assert.match(result.text, /Could not compare release paths/);
+    assert.equal(result.outputs, 'release=false\n');
+  }
 });
 
 test('a release moves notes, reuses an exact green base, and refuses a tag on another commit', (t) => {
