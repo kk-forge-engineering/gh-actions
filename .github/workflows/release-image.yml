@@ -65,7 +65,10 @@ jobs:
       # Node 26's binary links libatomic, which GitHub's actions-runner image lacks, so mise fails to install it.
       - name: Install libatomic1
         if: runner.os == 'Linux'
-        run: ldconfig -p | grep -q libatomic.so.1 || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libatomic1; }
+        run: |
+          if ! lib_cache=$(ldconfig -p) || ! grep -Fq 'libatomic.so.1' <<<"$lib_cache"; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libatomic1
+          fi
 
       # This step installs the tools fresh, not from the gha cache, which any workflow of the repo can write.
       - name: Install the tools from mise.toml
