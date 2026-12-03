@@ -9,6 +9,16 @@ on:
         description: Ubuntu packages the repo's tools need, separated by spaces or lines, such as `libwebkit2gtk-4.1-dev libxcb1-dev`
         type: string
         default: ""
+      verified-release-base:
+        description: The exact green SHA emitted by release-policy, empty for full CI
+        type: string
+        default: ""
+      release-version-path:
+        type: string
+        default: ""
+      release-changelog-path:
+        type: string
+        default: ""
     secrets:
       SONAR_TOKEN:
         required: false
@@ -42,6 +52,7 @@ jobs:
     outputs:
       token: ${{ steps.token.outcome }}
       scan: ${{ steps.scan.outcome }}
+      verified-release-base: ${{ steps.release-proof.outputs.base }}
     permissions:
       contents: read
       pull-requests: read
@@ -55,13 +66,34 @@ jobs:
           # `setup` runs third-party install scripts, so the token stays out of .git/config.
           persist-credentials: false
 
+      - name: Verify the metadata-only comparison
+        id: release-proof
+        if: ${{ inputs.verified-release-base != '' }}
+        env:
+          VERIFIED_BASE: ${{ inputs.verified-release-base }}
+          VERSION_PATH: ${{ inputs.release-version-path }}
+          CHANGELOG_PATH: ${{ inputs.release-changelog-path }}
+          EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          [[ $GITHUB_EVENT_NAME == pull_request || $GITHUB_EVENT_NAME == push ]] || exit 0
+          base=$EVENT_BASE
+          [[ $base == "$VERIFIED_BASE" && $base =~ ^[0-9a-f]{40}$ ]] || exit 0
+          git merge-base --is-ancestor "$base" HEAD || exit 0
+          changed=$(git diff --no-renames --name-only "$base" HEAD)
+          [[ -n $changed && -n $VERSION_PATH && -n $CHANGELOG_PATH ]] || exit 0
+          while IFS= read -r path; do
+            [[ $path == "$VERSION_PATH" || $path == "$CHANGELOG_PATH" ]] || exit 0
+          done <<<"$changed"
+          echo "base=$base" >>"$GITHUB_OUTPUT"
+
       # A PR whose head is outside the repo gets no secrets, so it skips this check and the scan. A missing token
       # fails `ci / sonar`, not `ci / ci`. Only this step and the scan get the token, but setup and check:ci run before
       # the scan and can reach it through GITHUB_ENV, GITHUB_PATH or a process left running. That is accepted: the
       # token scans and browses only the repo's own SonarQube project, and a scan job of its own costs a second runner.
       - id: token
         name: Check the SonarQube token
-        if: ${{ hashFiles('sonar-project.properties') != '' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: ${{ steps.release-proof.outputs.base == '' && hashFiles('sonar-project.properties') != '' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) }}
         continue-on-error: true
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -182,10 +214,20 @@ jobs:
           restore-keys: npm-${{ runner.os }}-${{ runner.arch }}-
 
       - run: mise run setup
+        if: ${{ steps.release-proof.outputs.base == '' }}
+
+      - name: Report reused checks
+        if: ${{ steps.release-proof.outputs.base != '' }}
+        env:
+          VERIFIED_BASE: ${{ steps.release-proof.outputs.base }}
+        run: |
+          [[ $VERIFIED_BASE =~ ^[0-9a-f]{40}$ ]] || exit 1
+          echo "Reused tests, lint and SonarQube for $VERIFIED_BASE." >>"$GITHUB_STEP_SUMMARY"
 
       # check:ci depends on lint, build and test:ci. Without --continue-on-error, mise stops the others when one
       # fails, and test:ci may die before it writes the coverage reports the scan sends.
       - id: check
+        if: ${{ steps.release-proof.outputs.base == '' }}
         run: mise run --continue-on-error check:ci
         # go test reuses a cached pass while the files and env vars the test reads stay the same. It cannot see a
         # database or a file a child process reads, so a restored cache could replay a stale pass. -count=1 runs every
@@ -221,7 +263,7 @@ jobs:
   # one line: GitHub missed `!cancelled()` in a folded one and skipped the job after every red check:ci.
   sonar:
     needs: ci
-    if: ${{ !cancelled() && (needs.ci.outputs.token == 'failure' || needs.ci.outputs.scan == 'success' || needs.ci.outputs.scan == 'failure') }}
+    if: ${{ !cancelled() && ((needs.ci.outputs.verified-release-base != '' && needs.ci.result == 'success') || needs.ci.outputs.token == 'failure' || needs.ci.outputs.scan == 'success' || needs.ci.outputs.scan == 'failure') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions: {}
@@ -230,7 +272,12 @@ jobs:
         env:
           TOKEN: ${{ needs.ci.outputs.token }}
           SCAN: ${{ needs.ci.outputs.scan }}
+          VERIFIED_BASE: ${{ needs.ci.outputs.verified-release-base }}
         run: |
+          if [ -n "$VERIFIED_BASE" ]; then
+            echo "Reused the SonarQube result for $VERIFIED_BASE."
+            exit 0
+          fi
           if [ "$TOKEN" = failure ]; then
             echo "::error::sonar-project.properties exists, but the caller passed no SONAR_TOKEN"
             exit 1

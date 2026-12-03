@@ -21,6 +21,14 @@ on:
         description: Release X.Y.Z-dev.N from the current branch, instead of X.Y.Z from the default branch
         type: boolean
         default: false
+      changelog-path:
+        description: Path to the changelog for a stable release approved by release-policy
+        type: string
+        default: ""
+      approved-version:
+        description: The stable release version emitted by release-policy
+        type: string
+        default: ""
     secrets:
       DOCKER_REGISTRY_TOKEN:
         description: The token the registry user named after the calling repo logs in with
@@ -71,6 +79,8 @@ jobs:
           VERSION_TASK: ${{ inputs.version-task }}
           TAG_PREFIX: ${{ inputs.tag-prefix }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          CHANGELOG_PATH: ${{ inputs.changelog-path }}
+          APPROVED_VERSION: ${{ inputs.approved-version }}
         run: |
           set -euo pipefail
           if [ "$IS_DEV" != true ] && [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
@@ -86,16 +96,27 @@ jobs:
             echo "::error::mise run $VERSION_TASK printed «${version}», not one X.Y.Z line"
             exit 1
           fi
+          if [[ -n $CHANGELOG_PATH && $IS_DEV != true && $version != "$APPROVED_VERSION" ]]; then
+            echo "::error::The version task printed $version, but release-policy approved $APPROVED_VERSION."
+            exit 1
+          fi
           if [ "$IS_DEV" = true ]; then
             version="$version-dev.$GITHUB_RUN_NUMBER"
           fi
           tag="${TAG_PREFIX}v$version"
           echo "tag=$tag" >>"$GITHUB_OUTPUT"
           echo "version=$version" >>"$GITHUB_OUTPUT"
-          # A tag never moves. A merge that keeps the version releases nothing and stays green.
+          # A tag never moves. Callers that follow Release policy run this job only for a stable release attempt.
           if tagged=$(git rev-parse -q --verify "refs/tags/$tag^{commit}"); then
             if [ "$tagged" = "$GITHUB_SHA" ]; then
+              if [[ -n $CHANGELOG_PATH && $IS_DEV != true ]]; then
+                echo "release=true" >>"$GITHUB_OUTPUT"
+                exit 0
+              fi
               echo "$tag is already released from this commit"
+            elif [[ -n $CHANGELOG_PATH && $IS_DEV != true ]]; then
+              echo "::error::$tag already points to another commit. $RAISE_VERSION"
+              exit 1
             else
               echo "::warning::$tag is already released from ${tagged:0:7}, so this commit releases nothing. $RAISE_VERSION"
             fi
@@ -126,14 +147,25 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          # The Release API creates the tag, so the write token stays out of .git/config.
+          # The write token is used only for API calls, so it stays out of .git/config.
           persist-credentials: false
+
+      - name: Install jq for the stable release
+        if: ${{ !inputs.dev && inputs.changelog-path != '' }}
+        run: |
+          if ! command -v jq >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends jq
+          fi
 
       # A run that waited for the group may find its tag released by the run before it.
       - name: Check the version is still free
         id: free
         env:
           TAG_PREFIX: ${{ inputs.tag-prefix }}
+          CHANGELOG_PATH: ${{ inputs.changelog-path }}
+          APPROVED_VERSION: ${{ inputs.approved-version }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # This check validates the version job's outputs again: the caller's task ran in that job and could have
@@ -144,9 +176,30 @@ jobs:
             echo "::error::The version job passed «${VERSION}» and «${TAG}»"
             exit 1
           fi
+          if [[ -n $CHANGELOG_PATH && $IS_DEV != true && $VERSION != "$APPROVED_VERSION" ]]; then
+            echo "::error::The version job did not use the version approved by release-policy."
+            exit 1
+          fi
           if tagged=$(git rev-parse -q --verify "refs/tags/$TAG^{commit}"); then
             if [ "$tagged" = "$GITHUB_SHA" ]; then
+              if [[ -n $CHANGELOG_PATH && $IS_DEV != true ]]; then
+                status=$(curl --silent --show-error -o "$RUNNER_TEMP/tag-release.json" -w '%{http_code}' \
+                  -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" \
+                  "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$TAG")
+                case $status in
+                  200) jq -e --arg tag "$TAG" '.tag_name == $tag and .draft == false and .prerelease == false' "$RUNNER_TEMP/tag-release.json" >/dev/null ;;
+                  404)
+                    echo "release=true" >>"$GITHUB_OUTPUT"
+                    echo "reconcile=true" >>"$GITHUB_OUTPUT"
+                    exit 0
+                    ;;
+                  *) echo "::error::Could not check the published release for $TAG (HTTP $status)"; exit 1 ;;
+                esac
+              fi
               echo "$TAG was released from this commit while this run waited"
+            elif [[ -n $CHANGELOG_PATH && $IS_DEV != true ]]; then
+              echo "::error::$TAG already points to another commit. $RAISE_VERSION"
+              exit 1
             else
               echo "::warning::$TAG was released from ${tagged:0:7} while this run waited, so this commit releases nothing. $RAISE_VERSION"
             fi
@@ -154,6 +207,25 @@ jobs:
           else
             echo "release=true" >>"$GITHUB_OUTPUT"
           fi
+
+      - name: Read the approved release notes
+        if: ${{ steps.free.outputs.release == 'true' && !inputs.dev && inputs.changelog-path != '' }}
+        env:
+          CHANGELOG_PATH: ${{ inputs.changelog-path }}
+        run: |
+          set -euo pipefail
+          path_pattern='^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$'
+          [[ $CHANGELOG_PATH =~ $path_pattern && /$CHANGELOG_PATH/ != */../* && /$CHANGELOG_PATH/ != */./* ]] || exit 1
+          git show "$GITHUB_SHA:$CHANGELOG_PATH" |
+            awk -v heading="$VERSION" '
+              /^## / { active = ($2 == "[" heading "]"); next }
+              /^\[[^]]+\]: / { active = 0 }
+              active { print }
+            ' >"$RUNNER_TEMP/changelog-notes"
+          grep -q '[^[:space:]]' "$RUNNER_TEMP/changelog-notes" || {
+            echo "::error::The changelog has no notes for $VERSION"
+            exit 1
+          }
 
       # GitHub hands the cache token only to actions. This step runs before the login, so the registry token is not on
       # disk while it runs.
@@ -181,6 +253,8 @@ jobs:
         env:
           IMAGES: ${{ inputs.images }}
           IS_PRIVATE: ${{ github.event.repository.private }}
+          CHANGELOG_PATH: ${{ inputs.changelog-path }}
+          RECONCILE: ${{ steps.free.outputs.reconcile }}
         run: |
           set -euo pipefail
           names=() contexts=() dockerfiles=()
@@ -190,12 +264,35 @@ jobs:
               echo "::error::An images line is <name> <context> <Dockerfile>, not: $name $context $dockerfile $rest"
               exit 1
             fi
-            for other in "${names[@]}"; do
+            for other in "${names[@]-}"; do
               [ "$other" != "$name" ] || { echo "::error::$name is listed twice"; exit 1; }
             done
             names+=("$name") contexts+=("$context") dockerfiles+=("$dockerfile")
           done <<<"$IMAGES"
-          [ "${#names[@]}" -gt 0 ] || { echo "::error::images lists no image"; exit 1; }
+          [ -n "${names[0]:-}" ] || { echo "::error::images lists no image"; exit 1; }
+          refs=()
+          for name in "${names[@]}"; do
+            refs+=("dr.kk-forge.com/$name:$VERSION")
+          done
+          verify_existing() {
+            local ref=$1 actual
+            docker buildx imagetools inspect --format '{{json .Image}}' "$ref" |
+              jq -e --arg sha "$GITHUB_SHA" --arg version "$VERSION" \
+                '.config.Labels["org.opencontainers.image.revision"] == $sha and .config.Labels["org.opencontainers.image.version"] == $version' >/dev/null || {
+                echo "::error::$ref does not belong to $GITHUB_SHA."
+                exit 1
+              }
+            actual=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$ref")
+            [[ $actual =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::Missing registry digest for $ref"; exit 1; }
+            echo "Verified existing $ref as $actual"
+          }
+          if [[ ${RECONCILE:-} == true ]]; then
+            for ref in "${refs[@]}"; do
+              verify_existing "$ref"
+            done
+            echo "refs=${refs[*]}" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ "$IS_PRIVATE" = true ]; then
             # The launcher gives each kk-forge runner its own buildkitd at BUILDKIT_HOST.
             if [ -z "${BUILDKIT_HOST:-}" ]; then
@@ -206,24 +303,27 @@ jobs:
           else
             docker buildx create --name kk-forge --use
           fi
-          # This check fails the run when the version is already in the registry, even from a failed run, so an image
-          # never changes under its version. The error names the fix. A rerun keeps the run number, so a dev build needs
-          # a new run, not a raised version.
+          # A stable retry can reuse images already pushed by this commit. Dev and other callers keep the registry's refusal.
           fix=$RAISE_VERSION
           [ "$IS_DEV" != true ] || fix="Start a new run, which takes the next run number."
-          refs=()
-          for name in "${names[@]}"; do
-            ref=dr.kk-forge.com/$name:$VERSION
+          existing=()
+          for i in "${!refs[@]}"; do
+            ref=${refs[$i]}
             if found=$(docker buildx imagetools inspect "$ref" 2>&1); then
-              echo "::error::$ref is already in the registry. $fix"
-              exit 1
+              if [[ -n $CHANGELOG_PATH && $IS_DEV != true ]]; then
+                verify_existing "$ref"
+                existing[i]=true
+              else
+                echo "::error::$ref is already in the registry. $fix"
+                exit 1
+              fi
             elif ! grep -qi 'not found' <<<"$found"; then
               echo "::error::Could not check $ref in the registry: $found"
               exit 1
             fi
-            refs+=("$ref")
           done
           for i in "${!names[@]}"; do
+            [[ ${existing[i]:-} != true ]] || continue
             cache=()
             if [ "$SHOULD_USE_GHA_CACHE" = true ]; then
               cache=(--cache-from "type=gha,scope=dev/${names[$i]}" --cache-to "type=gha,scope=dev/${names[$i]},mode=max")
@@ -241,6 +341,10 @@ jobs:
               echo "::error::The build of ${names[$i]} reported no image digest"
               exit 1
             fi
+            if [[ -n $CHANGELOG_PATH && $IS_DEV != true ]]; then
+              actual=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "${refs[$i]}")
+              [[ $actual == "$digest" ]] || { echo "::error::Registry digest differs for ${refs[$i]}"; exit 1; }
+            fi
             echo "Pushed ${refs[$i]} as $digest"
           done
           echo "refs=${refs[*]}" >>"$GITHUB_OUTPUT"
@@ -250,6 +354,8 @@ jobs:
         env:
           REFS: ${{ steps.build.outputs.refs }}
           GITHUB_TOKEN: ${{ github.token }}
+          CHANGELOG_PATH: ${{ inputs.changelog-path }}
+          RECONCILE: ${{ steps.free.outputs.reconcile }}
         run: |
           set -euo pipefail
           # A reference holds no quote or backslash, so it goes into the JSON as it is.
@@ -257,6 +363,19 @@ jobs:
           text='```\n'"${REFS// /\\n}"'\n```'
           body=$(printf '{"tag_name":"%s","target_commitish":"%s","name":"%s","body":"%s","prerelease":%s,"make_latest":"%s","generate_release_notes":true}' \
             "$TAG" "$GITHUB_SHA" "$TAG" "$text" "$IS_DEV" "$([ "$IS_DEV" = true ] && echo false || echo true)")
+          if [[ -n $CHANGELOG_PATH && $IS_DEV != true ]]; then
+            body=$(jq --rawfile notes "$RUNNER_TEMP/changelog-notes" \
+              '.generate_release_notes = false | .body += ("\n" + $notes)' <<<"$body")
+            if [[ ${RECONCILE:-} != true ]]; then
+              tag_ref=$(jq -nc --arg ref "refs/tags/$TAG" --arg sha "$GITHUB_SHA" '{ref:$ref,sha:$sha}')
+              if ! curl --fail --silent --show-error -X POST \
+                -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" \
+                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/git/refs" -d "$tag_ref" >/dev/null; then
+                echo "::error::Could not reserve $TAG for $GITHUB_SHA. Check for a competing tag before retrying."
+                exit 1
+              fi
+            fi
+          fi
           curl --fail-with-body --silent --show-error -X POST \
             -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" \
             "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases" -d "$body" >/dev/null
