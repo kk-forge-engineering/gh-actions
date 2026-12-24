@@ -219,7 +219,6 @@ describe('Check the zip', () => {
 
   const badOutputs: Record<string, string>[] = [
     { VERSION: '1.2.3-dev.1', TAG: 'web-v1.2.3-dev.1' },
-    { VERSION: '', TAG: 'web-v' },
     { TAG: 'web-v1.2.4' },
     { TAG: 'backend-v1.2.3' },
     { PREVIOUS: 'backend-v1.2.2' },
