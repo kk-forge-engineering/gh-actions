@@ -21,6 +21,14 @@ on:
         description: Goes before `v<version>` in the tag
         type: string
         default: web-
+      artel-project:
+        description: The extension's project number in Artel, such as `1`
+        type: number
+        required: true
+    secrets:
+      ARTEL_RELEASE_READ_TOKEN:
+        description: The project's release check token, which an Artel administrator issues on the project's page
+        required: true
 
 env:
   # Each warning or error about a taken version ends with this fix.
@@ -30,8 +38,28 @@ env:
   MISE_MINIMUM_RELEASE_AGE: "0"
 
 jobs:
+  # An extension is released only from a stable Artel iteration. This job runs none of the caller's code, so its token
+  # stays out of reach of the caller's tools, and it runs on a hosted runner, as the release job does.
+  artel:
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: check
+        uses: kk-forge-engineering/gh-actions/artel-stable-check@v6
+        with:
+          project: ${{ inputs.artel-project }}
+          token: ${{ secrets.ARTEL_RELEASE_READ_TOKEN }}
+
   # The caller's tools run only in this job, which holds no write token.
   build:
+    needs: artel
+    if: ${{ needs.artel.outputs.version != '' }}
     # A public repo never runs on the kk-forge runner, as in ci.yml: a pull request from a fork would run someone
     # else's code on the kk-forge server. So a public repo runs on a hosted runner.
     runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","swarm"]') || 'ubuntu-26.04' }}
@@ -145,7 +173,7 @@ jobs:
   # This job runs none of the caller's code and checks out nothing, so it runs on a hosted runner, for a private repo
   # too, and never waits for the kk-forge runner.
   release:
-    needs: build
+    needs: [artel, build]
     if: ${{ needs.build.outputs.release == 'true' }}
     runs-on: ubuntu-26.04
     # Releases of a repo run one at a time. GitHub drops an older pending run when a newer one joins the group.
@@ -172,10 +200,15 @@ jobs:
         env:
           TAG_PREFIX: ${{ inputs.tag-prefix }}
           VERSION_TASK: ${{ inputs.version-task }}
+          STABLE_VERSION: ${{ needs.artel.outputs.version }}
         run: |
           set -euo pipefail
           if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$TAG" == "${TAG_PREFIX}v$VERSION" ]]; then
             echo "::error::The build job passed «${VERSION}» and «${TAG}»"
+            exit 1
+          fi
+          if [ "$VERSION" != "$STABLE_VERSION" ]; then
+            echo "::error::Artel accepted the version «${STABLE_VERSION}» as stable, but mise run $VERSION_TASK printed «${VERSION}»"
             exit 1
           fi
           if [ -n "$PREVIOUS" ] && ! [[ "${PREVIOUS:0:${#TAG_PREFIX}+1}" == "${TAG_PREFIX}v" && "${PREVIOUS:${#TAG_PREFIX}+1}" =~ ^[0-9][0-9A-Za-z.-]*$ ]]; then

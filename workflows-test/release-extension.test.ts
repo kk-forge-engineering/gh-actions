@@ -185,7 +185,7 @@ describe('Check the zip', () => {
     return cwd;
   };
   const check = (cwd: string, env: Record<string, string> = {}) =>
-    runStep('Check the zip', cwd, { TAG_PREFIX: 'web-', VERSION_TASK: 'web:version', VERSION: '1.2.3', TAG: 'web-v1.2.3', PREVIOUS: 'web-v1.2.2', ...env });
+    runStep('Check the zip', cwd, { TAG_PREFIX: 'web-', VERSION_TASK: 'web:version', VERSION: '1.2.3', STABLE_VERSION: '1.2.3', TAG: 'web-v1.2.3', PREVIOUS: 'web-v1.2.2', ...env });
 
   test('passes a zip whose manifest gives the version', () => {
     const { status, outputs } = check(artifact([{ version: '1.2.3' }]));
@@ -202,6 +202,15 @@ describe('Check the zip', () => {
     assert.equal(status, 1);
     assert.match(stdout, /^::error::The zip's manifest\.json gives the version «1\.2\.4», not 1\.2\.3\. mise run web:version/m);
   });
+
+  // Empty means that Artel accepted none, so a release stops here even if the build ran.
+  for (const STABLE_VERSION of ['1.2.4', '']) {
+    test(`fails when Artel accepted «${STABLE_VERSION}»`, () => {
+      const { status, stdout } = check(artifact([{ version: '1.2.3' }]), { STABLE_VERSION });
+      assert.equal(status, 1);
+      assert.match(stdout, /^::error::Artel accepted the version/m);
+    });
+  }
 
   test('fails on a zip with no manifest.json', () => {
     const { status, stdout } = check(artifact([null]));
