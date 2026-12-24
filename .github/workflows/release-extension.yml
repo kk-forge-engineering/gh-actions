@@ -258,4 +258,4 @@ jobs:
           [ -z "$PREVIOUS" ] || since=(--notes-start-tag "$PREVIOUS")
           url=$(gh release create "$TAG" "$ZIP" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Extension $VERSION" --generate-notes ${since[@]+"${since[@]}"})
-          echo "Released $TAG with ${ZIP##*/}: $url. Upload the zip to the Chrome Web Store." | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Released $TAG with ${ZIP##*/}: $url" | tee -a "$GITHUB_STEP_SUMMARY"
