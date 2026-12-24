@@ -90,7 +90,7 @@ describe('Pick the version', () => {
   test('releases a version with no tag, after the last release of the same prefix', () => {
     const { status, outputs, calls } = pick();
     assert.equal(status, 0);
-    assert.deepEqual(outputs, { tag: 'web-v1.1.0', version: '1.1.0', previous: 'web-v1.0.0', release: 'true' });
+    assert.deepEqual(outputs, { tag: 'web-v1.1.0', previous: 'web-v1.0.0', release: 'true' });
     assert.deepEqual(calls, ['run --quiet web:version']);
   });
 
