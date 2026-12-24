@@ -17,7 +17,7 @@ const askArtel = async (version: string): Promise<boolean> => {
   });
   if (!response.ok) throw new Error(`Artel answered HTTP ${response.status}`);
   const answer = await response.json().catch(() => null);
-  if (answer?.eligible === true) return true;
+  if (answer?.eligible === true && Object.keys(answer).length === 1) return true;
   if (answer?.eligible === false && answer.reason === 'no_matching_stable_iteration') return false;
   throw new Error('Artel gave an unexpected answer');
 };

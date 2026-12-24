@@ -56,6 +56,7 @@ for (const [name, fetchBody, message, token] of [
   ['no connection', 'throw new TypeError(options.headers.Authorization);', /did not answer: TypeError/],
   ['a body that is not JSON', answer(TOKEN), /unexpected answer/],
   ['a truthy eligible', answer('{"eligible":"true"}'), /unexpected answer/],
+  ['a yes with a reason against it', answer('{"eligible":true,"reason":"no_matching_stable_iteration"}'), /unexpected answer/],
   ['an unknown reason', answer(`{"eligible":false,"reason":"${TOKEN}"}`), /unexpected answer/],
 ] as [string, string, RegExp, string?][]) {
   test(`fails on ${name}`, () => {
