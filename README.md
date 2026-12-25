@@ -40,7 +40,7 @@ Reusable GitHub workflows and actions. Pin them to the major tag, such as `@v4`.
       secrets: { DOCKER_REGISTRY_TOKEN: "${{ secrets.DOCKER_REGISTRY_TOKEN }}" }
   ```
 
-- [Release npm](/.github/workflows/release-npm.yml) publishes a package to npm under the version in its `package.json`, X.Y.Z, then publishes a GitHub Release that links to it. The package sits in the repo root, tagged `v<version>`, or in the folder that the `package-dir` input names, such as `packages/image-viewer`, tagged with its name without the scope, as `image-viewer-v<version>`. So the packages of one repo and its other releases, such as an extension's `web-v<version>`, keep tags apart. A push to the default branch whose version has no tag yet runs the repo's `mise run setup`, then `mise run check` and `mise run pack` from the package's folder, and publishes the tarball. mise takes each task from the nearest `mise.toml` that defines it, so a package in a folder may define its own `check` and `pack` there. When the tag already exists, the run ends green without a release, and warns when the tag points at another commit. When the `tag` job fails after the publish, rerun that run's failed jobs, so the tag lands on the published commit. Until the tag exists, a later run with the same version fails at the publish. The `pack` task installs the dependencies without their scripts, builds, and leaves one tarball from `npm pack` in the package's folder. npm takes the package through Trusted Publishing, with no token, and adds provenance for a public repo. Every job runs on a hosted runner: npm accepts the OIDC token only from one. What the package needs:
+- [Release npm](/.github/workflows/release-npm.yml) publishes a package to npm under the version in its `package.json`, X.Y.Z, then publishes a GitHub Release that links to it. The package sits in the repo root, tagged `v<version>`, or in the folder that the `package-dir` input names, such as `packages/image-viewer`, tagged with its name without the scope, as `image-viewer-v<version>`. So the packages of one repo and its other releases, such as a server's `backend-v<version>`, keep tags apart. A push to the default branch whose version has no tag yet runs the repo's `mise run setup`, then `mise run check` and `mise run pack` from the package's folder, and publishes the tarball. mise takes each task from the nearest `mise.toml` that defines it, so a package in a folder may define its own `check` and `pack` there. When the tag already exists, the run ends green without a release, and warns when the tag points at another commit. When the `tag` job fails after the publish, rerun that run's failed jobs, so the tag lands on the published commit. Until the tag exists, a later run with the same version fails at the publish. The `pack` task installs the dependencies without their scripts, builds, and leaves one tarball from `npm pack` in the package's folder. npm takes the package through Trusted Publishing, with no token, and adds provenance for a public repo. Every job runs on a hosted runner: npm accepts the OIDC token only from one. What the package needs:
   - On npmjs.com, the package's Trusted Publisher for GitHub Actions names the caller's repo, the workflow filename `release.yml`, the environment `production`, and allows `npm publish`. npm checks the calling workflow, not this one.
   - The caller's repo has the environment `production`, whose required reviewers approve each publish and whose deployment branches are the default branch alone. npm checks no branch, so a `release.yml` on another branch could otherwise reach it.
   - The package's publishing access on npmjs.com requires two-factor authentication and disallows tokens.
@@ -60,33 +60,12 @@ Reusable GitHub workflows and actions. Pin them to the major tag, such as `@v4`.
       # with: { package-dir: packages/image-viewer }
   ```
 
-- [Release extension](/.github/workflows/release-extension.yml) builds a browser extension's production zip and publishes it as a GitHub Release `<tag-prefix>v<version>`, `web-v<version>` by default. The zip for the Chrome Web Store comes from Artel's bundle, not from this Release. The workflow releases only a stable Artel iteration: first it asks Artel about the commit and the version in `apps/web/package.json`. Without a stable iteration the run ends green without a release. Once Artel accepts that commit as stable, rerun the run. A missing token, an error or an unexpected answer from Artel fails the run. A push to the default branch whose version is stable and has no tag yet runs the caller's `mise run setup`, then its `zip-task`, and releases the one file that `zip` names. The Release's notes list the pull requests since the last tag of the same prefix. When the tag already exists, the run ends green without a release, and warns when the tag points at another commit. A run that would publish fails unless `version-task` and the zip's `manifest.json` give the version Artel accepted. The build runs on the self-hosted runner for a private repo and on a hosted one for a public repo. The Artel check and the release job always run on a hosted runner. Each input's meaning is in the workflow's `inputs`. What the caller provides:
-  - The secret `ARTEL_RELEASE_READ_TOKEN` is the token from "Проверка выпуска расширения" on the project's Обзор tab in Artel. An administrator issues it.
-  - `version-task` prints the version of `apps/web/package.json`, X.Y.Z, and nothing else, such as `node -p "require('./package.json').version"` in the extension's folder.
-  - `zip-task` builds the production zip, from dependencies `setup` installed, and publishes nothing.
-
-  The caller runs it as a job of its CI, after `ci`, on the default branch:
-  ```yaml
-    release-extension:
-      needs: ci
-      if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-      uses: kk-forge-engineering/gh-actions/.github/workflows/release-extension.yml@v6
-      permissions: { contents: write }
-      with:
-        version-task: web:version
-        zip-task: web:zip
-        zip: apps/web/.output/*-chrome.zip
-        artel-project: 1
-      secrets: { ARTEL_RELEASE_READ_TOKEN: "${{ secrets.ARTEL_RELEASE_READ_TOKEN }}" }
-  ```
-
 project-orchestration deploys the references a Release lists ([Release and deploy](https://github.com/kk-forge-engineering/project-orchestration/blob/main/docs/release-and-deploy.md)).
 
 ## Actions
 
 - [SonarQube scan](/sonarqube-scan)
-- [Artel stable check](/artel-stable-check), which Release extension runs
 
 ## Checks
 
-`mise run check` runs the linters and tests in [mise.toml](/mise.toml). The tests run [gate-report.ts](/sonarqube-scan/gate-report.ts) against a fake SonarQube and [check.ts](/artel-stable-check/check.ts) against a fake Artel. They run the apt-packages step of [ci.yml](/.github/workflows/ci.yml) against a fake sudo, the steps of [release-extension.yml](/.github/workflows/release-extension.yml) against a fake mise and a fake gh, and the steps of [release-npm.yml](/.github/workflows/release-npm.yml) against a fake gh. The CI workflow runs `mise run check:ci` on every push to a PR of this repo and to `main`. `mise run setup` installs `tsc` and the Node types.
+`mise run check` runs the linters and tests in [mise.toml](/mise.toml). The tests run [gate-report.ts](/sonarqube-scan/gate-report.ts) against a fake SonarQube. They run the apt-packages step of [ci.yml](/.github/workflows/ci.yml) against a fake sudo and the steps of [release-npm.yml](/.github/workflows/release-npm.yml) against a fake gh. The CI workflow runs `mise run check:ci` on every push to a PR of this repo and to `main`. `mise run setup` installs `tsc` and the Node types.
