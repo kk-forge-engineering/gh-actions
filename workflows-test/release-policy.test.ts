@@ -210,6 +210,28 @@ void test('a release moves notes, reuses an exact green base, and refuses a tag 
   assert.match(collision.text, /v1\.2\.12 already points to another commit/);
 });
 
+void test('a release must move entries after a reference definition', (t) => {
+  const repo = fixture(t);
+  repo.put('CHANGELOG.md', unreleased + '\n- Fix the timeout.\n');
+  const base = repo.commit();
+  repo.put('VERSION', '1.2.12\n');
+  repo.put('CHANGELOG.md', released);
+  repo.commit();
+  const result = repo.run({base, event: 'push'});
+  assert.equal(result.status, 1, result.text);
+  assert.equal(result.outputs, 'release=false\n');
+});
+
+void test('comparison links can have Markdown titles', (t) => {
+  const repo = fixture(t);
+  repo.put('VERSION', '1.2.12\n');
+  repo.put('CHANGELOG.md', released.replace('...HEAD', '...HEAD "Upcoming changes"').trimEnd() + ' "Release notes"\n');
+  repo.commit();
+  const result = repo.run({event: 'push'});
+  assert.equal(result.status, 0, result.text);
+  assert.match(result.outputs, /release=true/);
+});
+
 void test('a version bump and a source change cannot share a release PR', (t) => {
   const repo = fixture(t);
   repo.put('VERSION', '1.2.12\n');
@@ -297,6 +319,7 @@ void test('image release excludes fork PRs before scheduling the version job', (
 });
 
 for (const [reason, changelog] of [
+  ['duplicate Unreleased label', released.replace('[Unreleased]:', '[unreleased]: https://example.test/other\n[Unreleased]:')],
   ['stale Unreleased link', released.replace('v1.2.12...HEAD', 'v1.2.11...HEAD')],
   ['wrong release comparison', released.replace('v1.2.11...v', 'v1.2.10...v')],
   ['first line left in Unreleased', released.replace('## [Unreleased]', '## [Unreleased]\n\n- Protect client identities.')],

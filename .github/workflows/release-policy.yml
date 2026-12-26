@@ -99,7 +99,7 @@ jobs:
           section() {
             awk -v heading="$2" '
               /^## / { active = ($2 == "[" heading "]"); next }
-              /^\[[^]]+\]: / { active = 0 }
+              /^\[[^]]+\]: / { next }
               active { print }
             ' <<<"$1"
           }
@@ -120,12 +120,13 @@ jobs:
             awk -v current="[$version]:" -v release="$compare/${TAG_PREFIX}v$old_version...$tag" -v next_release="$compare/$tag...HEAD" '
               /^\[[^]]+\]: / {
                 links = 1
-                if ($1 == current && (++versions > 1 || $2 != release || NF != 2)) exit 1
-                if ($1 == "[Unreleased]:" && (++heads > 1 || $2 != next_release || NF != 2)) exit 1
+                sub(/[[:blank:]]+("([^"\\]|\\.)*"|\047([^\047\\]|\\.)*\047|\(([^()\\]|\\.)*\))[[:blank:]]*$/, "")
+                if ($1 == current && (tags++ || $2 != release || NF != 2)) exit 1
+                if (tolower($1) == "[unreleased]:" && (heads++ || $2 != next_release || NF != 2)) exit 1
                 next
               }
               links && NF { exit 1 }
-              END { if (!versions || !heads) exit 1 }
+              END { if (!tags || !heads) exit 1 }
             ' <<<"$after" || fail "End the changelog with the updated comparison links"
             notes=$(section "$after" "$version")
             grep -q '^- [^[:space:]]' <<<"$notes" || fail "The release section needs notes"
