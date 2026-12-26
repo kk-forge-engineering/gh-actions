@@ -191,7 +191,7 @@ void test('a release moves notes, reuses an exact green base, and refuses a tag 
   repo.put('CHANGELOG.md', unreleased);
   const base = repo.commit();
   repo.put('VERSION', '1.2.12\n');
-  repo.put('CHANGELOG.md', released);
+  repo.put('CHANGELOG.md', released.replace('[Unreleased]:', ' $&'));
   const head = repo.commit();
   const unverified = repo.run({base, event: 'push', verified: repo.prior});
   assert.equal(unverified.status, 0, unverified.text);
@@ -319,7 +319,7 @@ void test('image release excludes fork PRs before scheduling the version job', (
 });
 
 for (const [reason, changelog] of [
-  ['duplicate Unreleased label', released.replace('[Unreleased]:', '[unreleased]: https://example.test/other\n[Unreleased]:')],
+  ['duplicate Unreleased label', released.replace('[Unreleased]:', '## [1.2.11]\n\n   [unreleased]: /old\n$&')],
   ['stale Unreleased link', released.replace('v1.2.12...HEAD', 'v1.2.11...HEAD')],
   ['wrong release comparison', released.replace('v1.2.11...v', 'v1.2.10...v')],
   ['first line left in Unreleased', released.replace('## [Unreleased]', '## [Unreleased]\n\n- Protect client identities.')],

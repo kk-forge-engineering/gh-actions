@@ -99,7 +99,7 @@ jobs:
           section() {
             awk -v heading="$2" '
               /^## / { active = ($2 == "[" heading "]"); next }
-              /^\[[^]]+\]: / { next }
+              /^ {0,3}\[[^]]+\]: / { next }
               active { print }
             ' <<<"$1"
           }
@@ -118,7 +118,7 @@ jobs:
             ' <<<"$after" || fail "Add the dated section for $version"
             compare="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare"
             awk -v current="[$version]:" -v release="$compare/${TAG_PREFIX}v$old_version...$tag" -v next_release="$compare/$tag...HEAD" '
-              /^\[[^]]+\]: / {
+              /^ {0,3}\[[^]]+\]: / {
                 links = 1
                 sub(/[[:blank:]]+("([^"\\]|\\.)*"|\047([^\047\\]|\\.)*\047|\(([^()\\]|\\.)*\))[[:blank:]]*$/, "")
                 if ($1 == current && (tags++ || $2 != release || NF != 2)) exit 1
