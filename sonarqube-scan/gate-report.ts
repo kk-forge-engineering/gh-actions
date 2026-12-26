@@ -17,41 +17,15 @@ type Summary = {
 };
 
 /** The fields of the `/api/ce/task` answer that the script reads. */
-type TaskResponse = {
-  task: {
-    status: string;
-    componentKey: string;
-    analysisId?: string;
-    pullRequest?: string;
-    branch?: string;
-  };
-};
-/** The fields of the `/api/qualitygates/project_status` answer that the script reads. */
-type ProjectStatusResponse = {
-  projectStatus: {
-    conditions: {
-      status: string;
-      metricKey: string;
-      comparator: string;
-      /** SonarQube leaves this out for a condition it could not measure. */
-      actualValue?: string;
-      errorThreshold: string;
-    }[];
-  };
-};
-type Paging = { total: number };
-/** The fields of the `/api/issues/search` answer that the script reads. */
-type IssuesResponse = {
-  paging: Paging;
-  issues: { component: string; line?: number; rule: string; message: string }[];
-};
-/** The fields of the `/api/hotspots/search` answer that the script reads. */
-type HotspotsResponse = {
-  paging: Paging;
-  hotspots: { component: string; line?: number; ruleKey: string; message: string }[];
+type Task = {
+  status: string;
+  componentKey: string;
+  analysisId?: string;
+  pullRequest?: string;
+  branch?: string;
 };
 /** An issue or a hotspot, under the issue's field names. */
-type Finding = IssuesResponse['issues'][number];
+type Finding = { component: string; line?: number; rule: string; message: string };
 type Query = Record<string, string>;
 
 /** GitHub turns only a step's first 10 errors into annotations. */
@@ -100,48 +74,25 @@ const readList = (value: unknown, key: string): unknown[] => {
   return field;
 };
 
-const readTaskResponse = (body: unknown): TaskResponse => {
+const readTask = (body: unknown): Task => {
   const task = fieldOf(body, 'task');
   return {
-    task: {
-      status: readText(task, 'status'),
-      componentKey: readText(task, 'componentKey'),
-      analysisId: readOptionalText(task, 'analysisId'),
-      pullRequest: readOptionalText(task, 'pullRequest'),
-      branch: readOptionalText(task, 'branch'),
-    },
+    status: readText(task, 'status'),
+    componentKey: readText(task, 'componentKey'),
+    analysisId: readOptionalText(task, 'analysisId'),
+    pullRequest: readOptionalText(task, 'pullRequest'),
+    branch: readOptionalText(task, 'branch'),
   };
 };
-const readProjectStatusResponse = (body: unknown): ProjectStatusResponse => ({
-  projectStatus: {
-    conditions: readList(fieldOf(body, 'projectStatus'), 'conditions').map((condition) => ({
-      status: readText(condition, 'status'),
-      metricKey: readText(condition, 'metricKey'),
-      comparator: readText(condition, 'comparator'),
-      actualValue: readOptionalText(condition, 'actualValue'),
-      errorThreshold: readText(condition, 'errorThreshold'),
-    })),
-  },
-});
-const readPaging = (body: unknown): Paging => ({ total: readNumber(fieldOf(body, 'paging'), 'total') });
-const readIssuesResponse = (body: unknown): IssuesResponse => ({
-  paging: readPaging(body),
-  issues: readList(body, 'issues').map((issue) => ({
-    component: readText(issue, 'component'),
-    line: readOptionalNumber(issue, 'line'),
-    rule: readText(issue, 'rule'),
-    message: readText(issue, 'message'),
-  })),
-});
-const readHotspotsResponse = (body: unknown): HotspotsResponse => ({
-  paging: readPaging(body),
-  hotspots: readList(body, 'hotspots').map((hotspot) => ({
-    component: readText(hotspot, 'component'),
-    line: readOptionalNumber(hotspot, 'line'),
-    ruleKey: readText(hotspot, 'ruleKey'),
-    message: readText(hotspot, 'message'),
-  })),
-});
+const readConditions = (body: unknown) =>
+  readList(fieldOf(body, 'projectStatus'), 'conditions').map((condition) => ({
+    status: readText(condition, 'status'),
+    metricKey: readText(condition, 'metricKey'),
+    comparator: readText(condition, 'comparator'),
+    // SonarQube leaves this out for a condition it could not measure.
+    actualValue: readOptionalText(condition, 'actualValue'),
+    errorThreshold: readText(condition, 'errorThreshold'),
+  }));
 
 const newSonarQube = ({ host, token }: { host: string; token: string }) => {
   const get = async (path: string, query: Query): Promise<unknown> => {
@@ -154,16 +105,22 @@ const newSonarQube = ({ host, token }: { host: string; token: string }) => {
     return response.json();
   };
   /** Reads every page of a search up to the search limit. Returns the findings and the count left. */
-  const searchFindings = async (
-    { path, query, readPage }:
-    { path: string; query: Query; readPage: (body: unknown) => { paging: Paging; findings: Finding[] } },
-  ) => {
+  const searchFindings = async (collection: 'issues' | 'hotspots', query: Query) => {
     const items: Finding[] = [];
     for (let page = 1; ; page += 1) {
-      const { paging, findings } = readPage(await get(path, { ...query, ps: String(PAGE_SIZE), p: String(page) }));
-      items.push(...findings);
-      if (findings.length === 0 || items.length >= Math.min(paging.total, SEARCH_LIMIT)) {
-        return { items, left: paging.total - items.length };
+      const body = await get(`/api/${collection}/search`, { ...query, ps: String(PAGE_SIZE), p: String(page) });
+      const total = readNumber(fieldOf(body, 'paging'), 'total');
+      const findings = readList(body, collection);
+      for (const finding of findings) {
+        items.push({
+          component: readText(finding, 'component'),
+          line: readOptionalNumber(finding, 'line'),
+          rule: readText(finding, collection === 'issues' ? 'rule' : 'ruleKey'),
+          message: readText(finding, 'message'),
+        });
+      }
+      if (findings.length === 0 || items.length >= Math.min(total, SEARCH_LIMIT)) {
+        return { items, left: total - items.length };
       }
     }
   };
@@ -196,15 +153,14 @@ export const reportGate = async (
 ): Promise<void> => {
   const sonarQube = newSonarQube({ host, token });
   const taskId = reportTask.match(/^ceTaskId=(.*)$/m)?.[1] ?? '';
-  const { task } = readTaskResponse(await sonarQube.get('/api/ce/task', { id: taskId }));
+  const task = readTask(await sonarQube.get('/api/ce/task', { id: taskId }));
   if (!task.analysisId) {
     core.warning(`The analysis task is ${task.status}, so it has no quality gate result to read`);
     return;
   }
-  const { projectStatus } = readProjectStatusResponse(
+  const conditions = readConditions(
     await sonarQube.get('/api/qualitygates/project_status', { analysisId: task.analysisId }),
-  );
-  const conditions = projectStatus.conditions
+  )
     .filter((condition) => condition.status === 'ERROR')
     .map((condition) => `${condition.metricKey} is ${condition.actualValue}, ` +
       `the gate wants it not ${condition.comparator === 'GT' ? 'above' : 'below'} ${condition.errorThreshold}`);
@@ -224,7 +180,7 @@ export const reportGate = async (
  */
 const listFindings = async (
   { core, sonarQube, task, summary, usedAnnotations }:
-  { core: Core; sonarQube: SonarQube; task: TaskResponse['task']; summary: Summary; usedAnnotations: number },
+  { core: Core; sonarQube: SonarQube; task: Task; summary: Summary; usedAnnotations: number },
 ): Promise<void> => {
   const warn = (message: string): void => {
     core.warning(message);
@@ -239,16 +195,8 @@ const listFindings = async (
   // The function reads hotspots first, so a token without Browse gets a
   // warning. Without Browse, the hotspot search answers 403, but the issue
   // search answers an empty list.
-  const hotspots = await sonarQube.searchFindings({
-    path: '/api/hotspots/search',
-    query: { projectKey: task.componentKey, status: 'TO_REVIEW', ...scope },
-    readPage: (body) => {
-      const response = readHotspotsResponse(body);
-      return {
-        paging: response.paging,
-        findings: response.hotspots.map(({ ruleKey, ...hotspot }) => ({ ...hotspot, rule: ruleKey })),
-      };
-    },
+  const hotspots = await sonarQube.searchFindings('hotspots', {
+    projectKey: task.componentKey, status: 'TO_REVIEW', ...scope,
   }).catch((error: unknown) => {
     if (fieldOf(error, 'status') !== 403) {
       throw error;
@@ -259,13 +207,8 @@ const listFindings = async (
     warn(`The SonarQube token may not browse ${task.componentKey}, so its new issues and hotspots stay in SonarQube`);
     return;
   }
-  const issues = await sonarQube.searchFindings({
-    path: '/api/issues/search',
-    query: { components: task.componentKey, issueStatuses: 'OPEN,CONFIRMED', ...scope },
-    readPage: (body) => {
-      const response = readIssuesResponse(body);
-      return { paging: response.paging, findings: response.issues };
-    },
+  const issues = await sonarQube.searchFindings('issues', {
+    components: task.componentKey, issueStatuses: 'OPEN,CONFIRMED', ...scope,
   });
 
   /**
@@ -279,18 +222,17 @@ const listFindings = async (
     { heading: 'security hotspots to review', title: 'New hotspot', findings: hotspots.items },
     { heading: 'new issues', title: 'New issue', findings: issues.items },
   ].filter((group) => group.findings.length > 0);
-  const annotated = groups
-    .flatMap(({ title, findings }) => findings.map((finding) => ({ ...finding, title: `${title} ${finding.rule}` })))
-    .slice(0, Math.max(0, ANNOTATION_LIMIT - usedAnnotations));
-  for (const finding of annotated) {
-    core.error(finding.message, { title: finding.title, file: pathOf(finding.component), startLine: finding.line });
-  }
+  let remaining = ANNOTATION_LIMIT - usedAnnotations;
   const lines: string[] = [];
-  for (const { heading, findings } of groups) {
+  for (const { heading, title, findings } of groups) {
     lines.push(`${findings.length} ${heading}:`);
     summary.addRaw(`\n#### ${findings.length} ${heading}\n\n`);
     for (const finding of findings) {
       const path = pathOf(finding.component);
+      if (remaining > 0) {
+        core.error(finding.message, { title: `${title} ${finding.rule}`, file: path, startLine: finding.line });
+        remaining -= 1;
+      }
       const where = finding.line ? `${path}:${finding.line}` : path;
       lines.push(`${where} ${finding.rule} — ${finding.message}`);
       summary.addRaw(`- <code>${escapeMarkdown(where)}</code> ${escapeMarkdown(finding.rule)} — ` +

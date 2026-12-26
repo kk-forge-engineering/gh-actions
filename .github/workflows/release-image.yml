@@ -260,7 +260,7 @@ jobs:
           RECONCILE: ${{ steps.free.outputs.reconcile }}
         run: |
           set -euo pipefail
-          names=() contexts=() dockerfiles=()
+          names=() contexts=() dockerfiles=() refs=()
           while read -r name context dockerfile rest; do
             [ -n "$name" ] || continue
             if ! [[ "$name" =~ ^[a-z0-9][a-z0-9._-]*$ && -n "$context" && -n "$dockerfile" && -z "$rest" ]]; then
@@ -271,12 +271,9 @@ jobs:
               [ "$other" != "$name" ] || { echo "::error::$name is listed twice"; exit 1; }
             done
             names+=("$name") contexts+=("$context") dockerfiles+=("$dockerfile")
+            refs+=("dr.kk-forge.com/$name:$VERSION")
           done <<<"$IMAGES"
           [ -n "${names[0]:-}" ] || { echo "::error::images lists no image"; exit 1; }
-          refs=()
-          for name in "${names[@]}"; do
-            refs+=("dr.kk-forge.com/$name:$VERSION")
-          done
           verify_existing() {
             local ref=$1 actual
             docker buildx imagetools inspect --format '{{json .Image}}' "$ref" |

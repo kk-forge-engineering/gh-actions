@@ -20,7 +20,7 @@ const fixture = (t: { after: (cleanup: () => void) => void }) => {
   const put = (name: string, value: string) => {
     const file = path.join(dir, name);
     mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, value);
+    writeFileSync(file, value, { mode: name.startsWith('bin/') ? 0o755 : 0o644 });
   };
   const commitIndex = () => {
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'test');
@@ -31,13 +31,11 @@ const fixture = (t: { after: (cleanup: () => void) => void }) => {
     return commitIndex();
   };
   git('init', '-qb', 'main');
-  mkdirSync(path.join(dir, 'src'));
   put('VERSION', '1.2.11\n');
   put('CHANGELOG.md', initial);
   put('src/app.ts', 'old\n');
   const prior = commit();
   git('tag', 'v1.2.11');
-  mkdirSync(path.join(dir, 'bin'));
   put('bin/gh', '#!/usr/bin/env bash\nif [[ $* == *"/releases?"* ]]; then printf "%s\\n" "${PUBLISHED_TAGS:-v1.2.11}"; exit; fi\n[[ $* == *"branch=main"* && $* == *"event=push"* && $* == *"head_sha=$EXPECTED_BASE"* ]] || exit 1\nprintf "%s\\n" "${VERIFIED:-}"\n');
   put('bin/curl', '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >>"$RUNNER_TEMP/calls"\n[[ $* != *"/git/refs"* || ${REF_CONFLICT:-} != true ]] || exit 22\nif [[ $* == *"/releases/tags/"* ]]; then printf "%s" "${RELEASE_HTTP_STATUS:-404}"; fi\n');
   put('bin/docker', [
@@ -50,7 +48,6 @@ const fixture = (t: { after: (cleanup: () => void) => void }) => {
     '  *) exit 65 ;;',
     'esac',
   ].join('\n'));
-  execFileSync('chmod', ['+x', path.join(dir, 'bin/gh'), path.join(dir, 'bin/curl'), path.join(dir, 'bin/docker')]);
   const run = (options: {
     base?: string; event?: 'push' | 'pull_request'; labels?: string[]; verified?: string;
     script?: string; env?: Record<string, string>;
@@ -78,8 +75,7 @@ const fixture = (t: { after: (cleanup: () => void) => void }) => {
       outputs: readFileSync(path.join(dir, 'out'), 'utf8'), summary: readFileSync(path.join(dir, 'summary'), 'utf8'),
       calls: readFileSync(path.join(dir, 'calls'), 'utf8') };
   };
-  const makeExecutable = (file: string) => execFileSync('chmod', ['+x', path.join(dir, file)]);
-  return { git, put, commit, commitIndex, run, prior, makeExecutable, read: (file: string) => readFileSync(path.join(dir, file), 'utf8') };
+  return { git, put, commit, commitIndex, run, prior, read: (file: string) => readFileSync(path.join(dir, file), 'utf8') };
 };
 
 test('an ordinary source PR needs an entry or its explicit label, then main reports unreleased code', (t) => {
@@ -179,7 +175,6 @@ test('an unsuccessful diff never proves a clean tree, even after partial output'
     'fi',
     'exec /usr/bin/env PATH="${PATH#*:}" git "$@"',
   ].join('\n'));
-  repo.makeExecutable('bin/git');
   for (const [event, comparison] of [['pull_request', repo.prior], ['push', 'refs/tags/v1.2.11']] as const) {
     const result = repo.run({event, verified: repo.prior, env: {FAIL_COMPARISON: comparison}});
     assert.equal(result.status, 1, result.text);

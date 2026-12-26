@@ -1,7 +1,7 @@
 // Runs the steps of release-npm.yml as written, with a fake gh. Run: `mise run test`.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -15,8 +15,7 @@ after(() => rmSync(root, { recursive: true, force: true }));
 const bin = path.join(root, 'bin');
 mkdirSync(bin);
 // The fake gh logs each call.
-writeFileSync(path.join(bin, 'gh'), '#!/usr/bin/env bash\necho "$*" >>"$FAKE_CALLS"\n');
-chmodSync(path.join(bin, 'gh'), 0o755);
+writeFileSync(path.join(bin, 'gh'), '#!/usr/bin/env bash\necho "$*" >>"$FAKE_CALLS"\n', { mode: 0o755 });
 
 /** Runs a step as GitHub runs a bash `run:`, in `cwd`, and returns its exit status, output, outputs and gh calls. */
 const runStep = (name: string, cwd: string, env: Record<string, string>) => {
@@ -54,12 +53,13 @@ describe('Pick the version', () => {
   mkdirSync(repo);
   git(repo, 'init', '-q', '-b', 'main');
   writePackage(repo, '@o/tool', '1.0.0');
-  writePackage(path.join(repo, 'packages/viewer'), '@o/viewer', '0.2.0');
+  writePackage(path.join(repo, 'packages/viewer'), '@o/viewer', '1.0.0');
+  writePackage(path.join(repo, 'packages/editor'), '@o/editor', '0.1.0');
   git(repo, 'add', '.');
   git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'first');
   const first = git(repo, 'rev-parse', 'HEAD');
   git(repo, 'tag', 'v1.0.0');
-  git(repo, 'tag', 'viewer-v0.1.0');
+  git(repo, 'tag', 'editor-v0.1.0');
   git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'second');
   const head = git(repo, 'rev-parse', 'HEAD');
 
@@ -82,31 +82,17 @@ describe('Pick the version', () => {
   test('releases a package in a folder under its name without the scope as the prefix', () => {
     const { status, outputs } = pick({ PACKAGE_DIR: 'packages/viewer' });
     assert.equal(status, 0);
-    assert.deepEqual(outputs, { name: '@o/viewer', version: '0.2.0', tag: 'viewer-v0.2.0', release: 'true' });
-  });
-
-  test("ignores another package's tag of the same version", () => {
-    writePackage(path.join(repo, 'packages/viewer'), '@o/viewer', '1.0.0');
-    try {
-      assert.equal(pick({ PACKAGE_DIR: 'packages/viewer' }).outputs.release, 'true');
-    } finally {
-      writePackage(path.join(repo, 'packages/viewer'), '@o/viewer', '0.2.0');
-    }
+    assert.deepEqual(outputs, { name: '@o/viewer', version: '1.0.0', tag: 'viewer-v1.0.0', release: 'true' });
   });
 
   test('skips a version tagged on another commit, with a warning that names the folder', () => {
-    writePackage(path.join(repo, 'packages/viewer'), '@o/viewer', '0.1.0');
-    try {
-      const { status, stdout, outputs } = pick({ PACKAGE_DIR: 'packages/viewer' });
-      assert.equal(status, 0);
-      assert.equal(outputs.release, 'false');
-      assert.match(
-        stdout,
-        new RegExp(`^::warning::viewer-v0\\.1\\.0 is already released from ${first.slice(0, 7)}, .* packages/viewer/package\\.json\\.$`, 'm'),
-      );
-    } finally {
-      writePackage(path.join(repo, 'packages/viewer'), '@o/viewer', '0.2.0');
-    }
+    const { status, stdout, outputs } = pick({ PACKAGE_DIR: 'packages/editor' });
+    assert.equal(status, 0);
+    assert.equal(outputs.release, 'false');
+    assert.match(
+      stdout,
+      new RegExp(`^::warning::editor-v0\\.1\\.0 is already released from ${first.slice(0, 7)}, .* packages/editor/package\\.json\\.$`, 'm'),
+    );
   });
 
   test('fails on a branch that is not the default one', () => {

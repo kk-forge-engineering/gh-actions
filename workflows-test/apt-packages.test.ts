@@ -1,7 +1,7 @@
 // Runs the apt steps of ci.yml as written, with a fake sudo that records its calls. Run: `mise run test`.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -18,16 +18,15 @@ const calls = path.join(dir, 'sudo-calls');
 const output = path.join(dir, 'github-output');
 const aptDir = path.join(dir, 'apt');
 // The fake sudo writes each call on its own line, its arguments separated by spaces.
-writeFileSync(path.join(dir, 'sudo'), `#!/bin/sh\necho "$*" >> "${calls}"\n`);
-chmodSync(path.join(dir, 'sudo'), 0o755);
+writeFileSync(path.join(dir, 'sudo'), `#!/bin/sh\necho "$*" >> "${calls}"\n`, { mode: 0o755 });
 // Like apt-cache, the fake lists a virtual name such as libz-dev only under --all-names.
 const KNOWN = ['libatomic1', 'dirmngr', 'libwebkit2gtk-4.1-dev', 'libxcb1-dev', 'libwayland-dev', 'g++', 'libstdc++6', 'lib.x', '0ad'];
 const PROVIDED = ['libz-dev'];
 writeFileSync(
   path.join(dir, 'apt-cache'),
   `#!/bin/sh\nprintf '%s\\n' ${KNOWN.join(' ')}\ncase " $* " in *" --all-names "*) printf '%s\\n' ${PROVIDED.join(' ')} ;; esac\nexit 0\n`,
+  { mode: 0o755 },
 );
-chmodSync(path.join(dir, 'apt-cache'), 0o755);
 
 /** Runs a step as GitHub runs a bash `run:`, and returns its exit status, output, sudo calls and GITHUB_OUTPUT. */
 const runStep = (script: string, env: Record<string, string>) => {
