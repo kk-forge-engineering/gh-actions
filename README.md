@@ -1,6 +1,6 @@
 # GitHub actions
 
-Reusable GitHub workflows and actions. Pin them to the major tag, such as `@v4`. `v3` keeps Release image's `latest` tag and digest references, and `v2` its earlier inputs.
+Reusable GitHub workflows and actions. Pin them to the major tag, `@v6`. `v4` has no Release policy. `v3` keeps Release image's `latest` tag and digest references, and `v2` its earlier inputs.
 
 ## Workflows
 
@@ -14,7 +14,7 @@ Reusable GitHub workflows and actions. Pin them to the major tag, such as `@v4`.
       types: [opened, synchronize, reopened]
   jobs:
     ci:
-      uses: kk-forge-engineering/gh-actions/.github/workflows/ci.yml@v4
+      uses: kk-forge-engineering/gh-actions/.github/workflows/ci.yml@v6
       permissions: { contents: read, pull-requests: read }
       secrets: { SONAR_TOKEN: "${{ secrets.SONAR_TOKEN }}" }
   ```
@@ -22,7 +22,7 @@ Reusable GitHub workflows and actions. Pin them to the major tag, such as `@v4`.
 - [Release policy](/.github/workflows/release-policy.yml) checks one artifact against the whole tracked tree. The caller declares its version and changelog paths, tag prefix, and CI workflow filename. An ordinary PR that changes any path outside the two release metadata files needs an Unreleased entry or the explicit `без записи` label. The policy checks both paths of a rename and the old path of a deletion. On the default branch it uses the same path rule to report changes since the last published stable tag.
   Include `labeled` and `unlabeled` among the caller's PR activity types so the policy runs again when the label changes. A caller passes `actions: read` and `contents: read` to the policy job. Require that job in the repo's branch checks. Pass the policy job's `verified-base` output to CI as `verified-release-base`, with the same paths as `release-version-path` and `release-changelog-path`. CI checks its own checkout before reusing tests, lint and SonarQube from that base. A stable release job needs both jobs and runs when CI passes and the policy emits `release: true`. Pass the same changelog path to Release image, and pass `release-version` from the policy job as `approved-version`. A manual dev release continues through full CI.
 
-- [Release image](/.github/workflows/release-image.yml) builds a package's images, pushes them to `dr.kk-forge.com` under the package's version, and publishes a GitHub Release `<tag-prefix>v<version>`. The Release body lists `dr.kk-forge.com/<name>:<version>` for each image. Stable callers following Release policy pass `changelog-path`, which adds the version section as the release notes and refuses a tag on another commit. A tag on the same commit ends the run green without publishing again. Existing callers without a changelog path get a warning for a tag on another commit. When an image's version tag is already in the registry, the run fails, so an image never changes under its version. A private repo builds on the self-hosted runner, a public one on a hosted runner. Each input's meaning is in the workflow's `inputs`. What the inputs leave out:
+- [Release image](/.github/workflows/release-image.yml) builds a package's images, pushes them to `dr.kk-forge.com` under the package's version, and publishes a GitHub Release `<tag-prefix>v<version>`. The Release body lists `dr.kk-forge.com/<name>:<version>` for each image. Stable callers following Release policy pass `changelog-path`, which adds the version section as the release notes and refuses a tag on another commit. A tag on the same commit ends the run green without publishing again. Existing callers without a changelog path get a warning for a tag on another commit. When an image's version tag is already in the registry, the run fails, so an image never changes under its version. Only a stable run with `changelog-path` reuses such an image, and only when the same commit built it. A private repo builds on the self-hosted runner, a public one on a hosted runner. Each input's meaning is in the workflow's `inputs`. What the inputs leave out:
   - A trial on the server is a dev release, from a caller job that runs on `workflow_dispatch` with `dev: true`.
   - The secret `DOCKER_REGISTRY_TOKEN` is the token of the registry user named after the repo.
 
@@ -31,7 +31,7 @@ Reusable GitHub workflows and actions. Pin them to the major tag, such as `@v4`.
     release:
       needs: ci
       if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-      uses: kk-forge-engineering/gh-actions/.github/workflows/release-image.yml@v4
+      uses: kk-forge-engineering/gh-actions/.github/workflows/release-image.yml@v6
       permissions: { contents: write }
       with:
         version-task: version
@@ -54,7 +54,7 @@ Reusable GitHub workflows and actions. Pin them to the major tag, such as `@v4`.
       branches: [main]
   jobs:
     release:
-      uses: kk-forge-engineering/gh-actions/.github/workflows/release-npm.yml@v4
+      uses: kk-forge-engineering/gh-actions/.github/workflows/release-npm.yml@v6
       permissions: { contents: write, id-token: write }
       # For a package in a folder:
       # with: { package-dir: packages/image-viewer }
@@ -68,4 +68,4 @@ project-orchestration deploys the references a Release lists ([Release and deplo
 
 ## Checks
 
-`mise run check` runs the linters and tests in [mise.toml](/mise.toml). The tests run [gate-report.ts](/sonarqube-scan/gate-report.ts) against a fake SonarQube. They run the apt-packages step of [ci.yml](/.github/workflows/ci.yml) against a fake sudo and the steps of [release-npm.yml](/.github/workflows/release-npm.yml) against a fake gh. The CI workflow runs `mise run check:ci` on every push to a PR of this repo and to `main`. `mise run setup` installs `tsc` and the Node types.
+`mise run check` runs the linters and tests in [mise.toml](/mise.toml). The tests run [gate-report.ts](/sonarqube-scan/gate-report.ts) against a fake SonarQube, and steps of the workflows against fake commands, such as `gh` and `docker`. The CI workflow runs `mise run check:ci` on every push to a PR of this repo and to `main`. `mise run setup` installs `tsc` and the Node types.
