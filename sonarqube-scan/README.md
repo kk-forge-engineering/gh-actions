@@ -1,6 +1,6 @@
 # SonarQube scan
 
-Runs SonarQube analysis, then fails the job when the Quality Gate is red. On a red gate, the action lists why in the step's log and the job summary: each failed condition, then every new issue and security hotspot to review as `path:line rule — message`. The failed conditions and the first findings also become annotations, up to GitHub's 10 a step, each finding at its file and line. To list the findings, `sonar-token` needs Browse on the project.
+Runs SonarQube analysis, then fails the job when the Quality Gate is red. On a red gate, the step log and job summary list failed conditions, new issues and security hotspots to review, with a notice for omitted findings. Each finding shows its rule, message and file path with a line number when available. Project-wide findings use the project key. The action annotates failed conditions and the first findings, up to 10 per step. To list the findings, `sonar-token` needs Browse on the project.
 
 ## Requirements
 
@@ -29,7 +29,7 @@ sonar.coverage.exclusions=packages/backend/src/migrations/*,packages/backend/src
 
 ```yml
 - name: SonarQube scan
-  uses: kk-forge-engineering/gh-actions/sonarqube-scan@v4
+  uses: kk-forge-engineering/gh-actions/sonarqube-scan@v6
   with:
     sonar-token: ${{ secrets.SONAR_TOKEN }}
     sonar-host-url: ${{ secrets.SONAR_HOST_URL }}
@@ -37,4 +37,4 @@ sonar.coverage.exclusions=packages/backend/src/migrations/*,packages/backend/src
 
 ## Full example
 
-The [CI workflow](/.github/workflows/ci.yml) runs this action at the end of its `ci` job, after the repo's `check:ci`. It passes the repo's `SONAR_TOKEN`. Its caller is in the [root README](/README.md#workflows).
+See the [CI workflow](/.github/workflows/ci.yml) and its [caller example](/README.md#workflows).
