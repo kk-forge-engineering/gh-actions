@@ -224,8 +224,7 @@ jobs:
           [[ $VERIFIED_BASE =~ ^[0-9a-f]{40}$ ]] || exit 1
           echo "Reused tests, lint and SonarQube for $VERIFIED_BASE." >>"$GITHUB_STEP_SUMMARY"
 
-      # check:ci depends on lint, build and test:ci. Without --continue-on-error, mise stops the others when one
-      # fails, and test:ci may die before it writes the coverage reports the scan sends.
+      # Let tests finish writing coverage for the scan even if another check fails.
       - id: check
         if: ${{ steps.release-proof.outputs.base == '' }}
         run: mise run --continue-on-error check:ci
@@ -253,7 +252,7 @@ jobs:
         if: ${{ !cancelled() && steps.token.outcome == 'success' && steps.check.outcome != 'skipped' }}
         continue-on-error: true
         timeout-minutes: 30
-        uses: kk-forge-engineering/gh-actions/sonarqube-scan@v4
+        uses: kk-forge-engineering/gh-actions/sonarqube-scan@v6
         with:
           sonar-token: ${{ secrets.SONAR_TOKEN }}
           sonar-host-url: https://sq.kk-forge.com

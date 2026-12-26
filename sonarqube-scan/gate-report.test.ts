@@ -142,7 +142,7 @@ const run = async ({ core, ...options }: FakeSonarQube & { core: FakeCore }): Pr
   }
 };
 
-test('lists every hotspot and issue across all pages in the log and the job summary', async () => {
+void test('lists every hotspot and issue across all pages in the log and the job summary', async () => {
   const core = newFakeCore();
   const issues = newIssues(23);
   issues.push({ component: `${PROJECT}:src/ключ.ts`, rule: 'typescript:S100', message: 'Rename <T> & "ключ"' });
@@ -178,7 +178,7 @@ test('lists every hotspot and issue across all pages in the log and the job summ
   assert.deepEqual(core.warnings, []);
 });
 
-test('annotates the failed conditions, then hotspots and issues, up to 10 errors with file and line', async () => {
+void test('annotates the failed conditions, then hotspots and issues, up to 10 errors with file and line', async () => {
   const core = newFakeCore();
 
   await run({ core, hotspots: [HOTSPOT], issues: newIssues(23) });
@@ -194,7 +194,7 @@ test('annotates the failed conditions, then hotspots and issues, up to 10 errors
   );
 });
 
-test('annotates no finding when the failed conditions take all 10 annotations', async () => {
+void test('annotates no finding when the failed conditions take all 10 annotations', async () => {
   const core = newFakeCore();
 
   await run({ core, failedConditions: 11, issues: newIssues(3) });
@@ -204,7 +204,7 @@ test('annotates no finding when the failed conditions take all 10 annotations', 
   assert.ok(core.log.includes('src/file-3.ts:3 typescript:S3 — Issue 3'));
 });
 
-test('reads a branch analysis in its new code period', async () => {
+void test('reads a branch analysis in its new code period', async () => {
   const core = newFakeCore();
 
   const requests = await run({
@@ -223,7 +223,7 @@ test('reads a branch analysis in its new code period', async () => {
   assert.ok(core.log.includes('src/file-1.ts:1 typescript:S1 — Issue 1'));
 });
 
-test('warns about the findings past what SonarQube serves, in the log and the job summary', async () => {
+void test('warns about the findings past what SonarQube serves, in the log and the job summary', async () => {
   const core = newFakeCore();
 
   await run({ core, issues: newIssues(3), hiddenIssues: 5 });
@@ -233,7 +233,7 @@ test('warns about the findings past what SonarQube serves, in the log and the jo
   assert.ok(core.summary.written.includes(warning));
 });
 
-test('warns and lists only the conditions when the token may not browse the project', async () => {
+void test('warns and lists only the conditions when the token may not browse the project', async () => {
   const core = newFakeCore();
 
   await run({ core, issues: [newIssue(1)], status: { '/api/hotspots/search': 403 } });
@@ -246,7 +246,7 @@ test('warns and lists only the conditions when the token may not browse the proj
   assert.ok(!core.log.some((line) => line.includes('Issue 1')));
 });
 
-test('writes the failed conditions to the job summary when a search fails', async () => {
+void test('writes the failed conditions to the job summary when a search fails', async () => {
   const core = newFakeCore();
 
   await assert.rejects(run({ core, issues: [newIssue(1)], status: { '/api/issues/search': 500 } }),
@@ -255,14 +255,14 @@ test('writes the failed conditions to the job summary when a search fails', asyn
   assert.ok(core.summary.written.includes(`- ${CONDITION}`));
 });
 
-test('names the field when SonarQube answers in another shape', async () => {
+void test('names the field when SonarQube answers in another shape', async () => {
   const core = newFakeCore();
 
   await assert.rejects(run({ core, issues: [{ component: `${PROJECT}:src/a.ts`, line: 1, message: 'x' }] }),
     /SonarQube sent no text rule/);
 });
 
-test('names the missing list or number when SonarQube answers in another shape', async () => {
+void test('names the missing list or number when SonarQube answers in another shape', async () => {
   await assert.rejects(
     run({ core: newFakeCore(), answers: { '/api/qualitygates/project_status': { projectStatus: {} } } }),
     /SonarQube sent no list conditions/);
@@ -271,7 +271,7 @@ test('names the missing list or number when SonarQube answers in another shape',
     /SonarQube sent no number total/);
 });
 
-test('warns when the analysis task has no analysis', async () => {
+void test('warns when the analysis task has no analysis', async () => {
   const core = newFakeCore();
 
   await run({ core, task: { componentKey: PROJECT, status: 'FAILED' } });
@@ -280,7 +280,7 @@ test('warns when the analysis task has no analysis', async () => {
   assert.deepEqual(core.errors, []);
 });
 
-test('keeps a path or message with a line break and markup to one inert line', async () => {
+void test('keeps a path or message with a line break and markup to one inert line', async () => {
   const core = newFakeCore();
   const issue = {
     component: `${PROJECT}:src/[Sign in](https:/evil.example)/__init__.py`,

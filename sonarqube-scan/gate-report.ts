@@ -43,7 +43,7 @@ const escapeMarkdown = (text: string): string => oneLine(text)
   .replace(/[\\`*_{}[\]()#+\-.!|~]/g, '\\$&');
 
 const fieldOf = (value: unknown, key: string): unknown =>
-  typeof value === 'object' && value !== null ? (value as Record<string, unknown>)[key] : undefined;
+  typeof value === 'object' && value !== null ? Reflect.get(value, key) : undefined;
 const readText = (value: unknown, key: string): string => {
   const field = fieldOf(value, key);
   if (typeof field !== 'string') {

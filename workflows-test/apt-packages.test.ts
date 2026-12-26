@@ -57,45 +57,45 @@ const UPDATE = `apt-get ${APT} update -qq`;
 const INSTALL = `--preserve-env=DEBIAN_FRONTEND apt-get ${APT} install -y -qq --no-install-recommends -- libatomic1 dirmngr`;
 const CHOWN = `chown -R ${process.getuid?.()}:${process.getgid?.()} ${aptDir}`;
 
-test('keys the cache on the set of packages, whatever their order and spacing', () => {
+void test('keys the cache on the set of packages, whatever their order and spacing', () => {
   assert.equal(key('libxcb1-dev libwayland-dev'), key('libwayland-dev\n  libxcb1-dev\n'));
   assert.notEqual(key('libxcb1-dev libwayland-dev'), key('libxcb1-dev'));
 });
 
-test('updates and installs every package on a cache miss', () => {
+void test('updates and installs every package on a cache miss', () => {
   const { status, sudo } = installStep('libwebkit2gtk-4.1-dev libxcb1-dev\nlibwayland-dev\n');
   assert.equal(status, 0);
   assert.deepEqual(sudo, [UPDATE, `${INSTALL} libwebkit2gtk-4.1-dev libxcb1-dev libwayland-dev`, CHOWN]);
   assert.ok(existsSync(path.join(aptDir, 'lists', 'partial')) && existsSync(path.join(aptDir, 'archives', 'partial')));
 });
 
-test('installs from the restored folder without an update on a cache hit', () => {
+void test('installs from the restored folder without an update on a cache hit', () => {
   const { status, sudo } = installStep('libxcb1-dev', 'true');
   assert.equal(status, 0);
   assert.deepEqual(sudo, [`${INSTALL} libxcb1-dev`, CHOWN]);
 });
 
-test('installs only libatomic1 and dirmngr when the caller names no package', () => {
+void test('installs only libatomic1 and dirmngr when the caller names no package', () => {
   const { status, sudo } = installStep('');
   assert.equal(status, 0);
   assert.equal(sudo.at(-2), INSTALL);
 });
 
-test('accepts the characters Debian allows in a name', () => {
+void test('accepts the characters Debian allows in a name', () => {
   assert.equal(listStep('g++ libstdc++6 lib.x 0ad').status, 0);
   const { status, sudo } = installStep('g++ libstdc++6 lib.x 0ad');
   assert.equal(status, 0);
   assert.equal(sudo.at(-2), `${INSTALL} g++ libstdc++6 lib.x 0ad`);
 });
 
-test('installs a name a package provides', () => {
+void test('installs a name a package provides', () => {
   const { status, sudo } = installStep('libz-dev');
   assert.equal(status, 0);
   assert.equal(sudo.at(-2), `${INSTALL} libz-dev`);
 });
 
 // apt-get would read the dot as a regex and install every package it matches.
-test('fails before installing a name apt knows no package by exactly', () => {
+void test('fails before installing a name apt knows no package by exactly', () => {
   const { status, stdout, sudo } = installStep('libxcb1-dev libyaml.dev');
   assert.equal(status, 1);
   assert.deepEqual(sudo, [UPDATE], 'apt installed although a name matches no package exactly');
@@ -105,7 +105,7 @@ test('fails before installing a name apt knows no package by exactly', () => {
 // apt reads the first six as a removal, a version, an architecture, a release, a local file and an option;
 // Debian names have no capitals and at least two characters.
 for (const bad of ['pkg-', 'pkg=1.0', 'pkg:amd64', 'pkg/noble', './x.deb', '-o', 'Libfoo', 'x']) {
-  test(`fails before a cache key on '${bad}'`, () => {
+  void test(`fails before a cache key on '${bad}'`, () => {
     const { status, stdout, output } = listStep(`libxcb1-dev ${bad} libwayland-dev`);
     assert.equal(status, 1);
     assert.equal(output, '', 'the step gave a cache key although a name is invalid');

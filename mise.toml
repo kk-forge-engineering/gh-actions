@@ -1,8 +1,8 @@
 [tools]
 actionlint = "1"
 shellcheck = "0"
-# The Node that actions/github-script@v9 runs gate-report.ts on.
-node = "24"
+# Node 26 bundles npm with install script approval.
+node = "26"
 
 [tasks.setup]
 description = "Install every dependency"
@@ -10,7 +10,7 @@ run = "npm ci"
 
 [tasks.lint]
 description = "Every linter"
-depends = ["lint:actionlint", "lint:tsc"]
+depends = ["lint:actionlint", "lint:tsc", "lint:oxlint"]
 
 # actionlint also runs shellcheck over every `run:` script in the workflows.
 [tasks."lint:actionlint"]
@@ -20,6 +20,12 @@ run = "actionlint"
 [tasks."lint:tsc"]
 description = "Check the TypeScript types"
 run = "npx --no tsc"
+
+[tasks."lint:oxlint"]
+run = "npm run lint"
+
+[tasks."test:ci"]
+run = "npm run test:ci"
 
 [tasks.test]
 description = "Every test"
@@ -31,4 +37,4 @@ depends = ["lint", "test"]
 
 [tasks."check:ci"]
 description = "check, as CI runs it"
-depends = ["check"]
+depends = ["lint", "test:ci"]

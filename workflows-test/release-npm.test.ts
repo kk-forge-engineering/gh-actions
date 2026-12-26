@@ -21,7 +21,9 @@ writeFileSync(path.join(bin, 'gh'), '#!/usr/bin/env bash\necho "$*" >>"$FAKE_CAL
 const runStep = (name: string, cwd: string, env: Record<string, string>) => {
   const dir = mkdtempSync(path.join(root, 'run-'));
   const files = { GITHUB_OUTPUT: 'output', FAKE_CALLS: 'calls' };
-  for (const file of Object.values(files)) writeFileSync(path.join(dir, file), '');
+  for (const file of Object.values(files)) {
+    writeFileSync(path.join(dir, file), '');
+  }
   const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', stepScript(WORKFLOW, name)], {
     cwd,
     env: {
@@ -34,7 +36,10 @@ const runStep = (name: string, cwd: string, env: Record<string, string>) => {
     encoding: 'utf8',
   });
   const read = (file: string): string[] => readFileSync(path.join(dir, file), 'utf8').split('\n').filter(Boolean);
-  const outputs = Object.fromEntries(read('output').map((line) => line.split(/=(.*)/s).slice(0, 2)));
+  const outputs = Object.fromEntries(read('output').map((line) => {
+    const [key, value] = line.split(/=(.*)/s);
+    return [key, value] as const;
+  }));
   return { status: result.status, stdout: result.stdout, outputs, calls: read('calls') };
 };
 
@@ -46,7 +51,7 @@ const writePackage = (dir: string, name: string, version: string): void => {
   writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name, version }));
 };
 
-describe('Pick the version', () => {
+void describe('Pick the version', () => {
   const repo = path.join(root, 'repo');
   mkdirSync(repo);
   git(repo, 'init', '-q', '-b', 'main');
@@ -71,19 +76,19 @@ describe('Pick the version', () => {
       ...env,
     });
 
-  test('tags the package in the repo root v<version>', () => {
+  void test('tags the package in the repo root v<version>', () => {
     const { status, outputs } = pick({ GITHUB_SHA: first });
     assert.equal(status, 0);
     assert.deepEqual(outputs, { name: '@o/tool', version: '1.0.0', tag: 'v1.0.0', release: 'false' });
   });
 
-  test('releases a package in a folder under its name without the scope as the prefix', () => {
+  void test('releases a package in a folder under its name without the scope as the prefix', () => {
     const { status, outputs } = pick({ PACKAGE_DIR: 'packages/viewer' });
     assert.equal(status, 0);
     assert.deepEqual(outputs, { name: '@o/viewer', version: '1.0.0', tag: 'viewer-v1.0.0', release: 'true' });
   });
 
-  test('skips a version tagged on another commit, with a warning that names the folder', () => {
+  void test('skips a version tagged on another commit, with a warning that names the folder', () => {
     const { status, stdout, outputs } = pick({ PACKAGE_DIR: 'packages/editor' });
     assert.equal(status, 0);
     assert.equal(outputs.release, 'false');
@@ -93,14 +98,14 @@ describe('Pick the version', () => {
     );
   });
 
-  test('fails on a branch that is not the default one', () => {
+  void test('fails on a branch that is not the default one', () => {
     const { status, stdout } = pick({ GITHUB_REF: 'refs/heads/feature', GITHUB_REF_NAME: 'feature' });
     assert.equal(status, 1);
     assert.match(stdout, /^::error::A release comes from main, not from feature$/m);
   });
 
   for (const dir of ['../repo', 'packages/../..', '/etc', '-x', 'packages/none', '']) {
-    test(`fails on package-dir «${dir}»`, () => {
+    void test(`fails on package-dir «${dir}»`, () => {
       const { status, stdout, outputs } = pick({ PACKAGE_DIR: dir });
       assert.equal(status, 1);
       assert.match(stdout, /is no folder of the repo with a package\.json/);
@@ -109,7 +114,7 @@ describe('Pick the version', () => {
   }
 });
 
-describe('Check the tarball', () => {
+void describe('Check the tarball', () => {
   const check = (tarballs: Record<string, { name: string; version: string }>) => {
     const cwd = mkdtempSync(path.join(root, 'publish-'));
     for (const [file, manifest] of Object.entries(tarballs)) {
@@ -121,19 +126,19 @@ describe('Check the tarball', () => {
     return runStep('Check the tarball', cwd, { NAME: '@o/viewer', VERSION: '0.2.0' });
   };
 
-  test('passes the one tarball of the package being released', () => {
+  void test('passes the one tarball of the package being released', () => {
     const { status, outputs } = check({ 'o-viewer-0.2.0.tgz': { name: '@o/viewer', version: '0.2.0' } });
     assert.equal(status, 0);
     assert.deepEqual(outputs, { path: './package/o-viewer-0.2.0.tgz' });
   });
 
-  test('fails on a tarball of another package', () => {
+  void test('fails on a tarball of another package', () => {
     const { status, stdout } = check({ 'o-tool-0.2.0.tgz': { name: '@o/tool', version: '0.2.0' } });
     assert.equal(status, 1);
     assert.match(stdout, /^::error::The tarball holds @o\/tool 0\.2\.0, not @o\/viewer 0\.2\.0$/m);
   });
 
-  test('fails on two tarballs', () => {
+  void test('fails on two tarballs', () => {
     const manifest = { name: '@o/viewer', version: '0.2.0' };
     const { status, stdout } = check({ 'a.tgz': manifest, 'b.tgz': manifest });
     assert.equal(status, 1);
@@ -141,8 +146,8 @@ describe('Check the tarball', () => {
   });
 });
 
-describe('Tag the release', () => {
-  test('creates the Release under the tag the version job picked', () => {
+void describe('Tag the release', () => {
+  void test('creates the Release under the tag the version job picked', () => {
     const { status, calls } = runStep('Tag the release', root, {
       GITHUB_SHA: 'abc123',
       NAME: '@o/viewer',
