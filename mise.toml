@@ -31,4 +31,4 @@ depends = ["lint", "test"]
 
 [tasks."check:ci"]
 description = "check, as CI runs it"
-depends = ["lint", "test"]
+depends = ["check"]

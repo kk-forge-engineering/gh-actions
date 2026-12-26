@@ -10,10 +10,8 @@ import { stepScript } from './step.ts';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'apt-packages-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
-const listScript = path.join(dir, 'list.sh');
-writeFileSync(listScript, stepScript('ci.yml', 'List the apt packages'));
-const installScript = path.join(dir, 'install.sh');
-writeFileSync(installScript, stepScript('ci.yml', 'Install the apt packages'));
+const listScript = stepScript('ci.yml', 'List the apt packages');
+const installScript = stepScript('ci.yml', 'Install the apt packages');
 const calls = path.join(dir, 'sudo-calls');
 const output = path.join(dir, 'github-output');
 const aptDir = path.join(dir, 'apt');
@@ -32,7 +30,7 @@ writeFileSync(
 const runStep = (script: string, env: Record<string, string>) => {
   rmSync(calls, { force: true });
   rmSync(output, { force: true });
-  const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', script], {
+  const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
     env: { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}`, GITHUB_OUTPUT: output, ...env },
     encoding: 'utf8',
   });

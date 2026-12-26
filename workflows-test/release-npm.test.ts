@@ -20,11 +20,9 @@ writeFileSync(path.join(bin, 'gh'), '#!/usr/bin/env bash\necho "$*" >>"$FAKE_CAL
 /** Runs a step as GitHub runs a bash `run:`, in `cwd`, and returns its exit status, output, outputs and gh calls. */
 const runStep = (name: string, cwd: string, env: Record<string, string>) => {
   const dir = mkdtempSync(path.join(root, 'run-'));
-  const script = path.join(dir, 'step.sh');
-  writeFileSync(script, stepScript(WORKFLOW, name));
   const files = { GITHUB_OUTPUT: 'output', FAKE_CALLS: 'calls' };
   for (const file of Object.values(files)) writeFileSync(path.join(dir, file), '');
-  const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', script], {
+  const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', stepScript(WORKFLOW, name)], {
     cwd,
     env: {
       ...process.env,

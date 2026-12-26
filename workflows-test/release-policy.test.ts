@@ -36,8 +36,8 @@ const fixture = (t: { after: (cleanup: () => void) => void }) => {
   put('src/app.ts', 'old\n');
   const prior = commit();
   git('tag', 'v1.2.11');
-  put('bin/gh', '#!/usr/bin/env bash\nif [[ $* == *"/releases?"* ]]; then printf "%s\\n" "${PUBLISHED_TAGS:-v1.2.11}"; exit; fi\n[[ $* == *"branch=main"* && $* == *"event=push"* && $* == *"head_sha=$EXPECTED_BASE"* ]] || exit 1\nprintf "%s\\n" "${VERIFIED:-}"\n');
-  put('bin/curl', '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >>"$RUNNER_TEMP/calls"\n[[ $* != *"/git/refs"* || ${REF_CONFLICT:-} != true ]] || exit 22\nif [[ $* == *"/releases/tags/"* ]]; then printf "%s" "${RELEASE_HTTP_STATUS:-404}"; fi\n');
+  put('bin/gh', '#!/usr/bin/env bash\nif [[ $* == *"/releases?"* ]]; then echo v1.2.11; exit; fi\n[[ $* == *"branch=main"* && $* == *"event=push"* && $* == *"head_sha=$EXPECTED_BASE"* ]] || exit 1\nprintf "%s\\n" "${VERIFIED:-}"\n');
+  put('bin/curl', '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >>"$RUNNER_TEMP/calls"\n[[ $* != *"/git/refs"* || ${REF_CONFLICT:-} != true ]] || exit 22\nif [[ $* == *"/releases/tags/"* ]]; then printf 404; fi\n');
   put('bin/docker', [
     '#!/usr/bin/env bash',
     'printf "docker %s\\n" "$*" >>"$RUNNER_TEMP/calls"',
