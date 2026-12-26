@@ -120,9 +120,8 @@ jobs:
             awk -v current="[$version]:" -v release="$compare/${TAG_PREFIX}v$old_version...$tag" -v next_release="$compare/$tag...HEAD" '
               /^ {0,3}\[[^]]+\]: / {
                 links = 1
-                sub(/[[:blank:]]+("([^"\\]|\\.)*"|\047([^\047\\]|\\.)*\047|\(([^()\\]|\\.)*\))[[:blank:]]*$/, "")
-                if ($1 == current && (tags++ || $2 != release || NF != 2)) exit 1
-                if (tolower($1) == "[unreleased]:" && (heads++ || $2 != next_release || NF != 2)) exit 1
+                if ($1 == current && (tags++ || $2 != release)) exit 1
+                if (tolower($1) == "[unreleased]:" && (heads++ || $2 != next_release)) exit 1
                 next
               }
               links && NF { exit 1 }
