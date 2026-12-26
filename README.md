@@ -68,4 +68,4 @@ project-orchestration deploys the references a Release lists ([Release and deplo
 
 ## Checks
 
-`mise run check` runs the linters and tests in [mise.toml](/mise.toml). The tests run [gate-report.ts](/sonarqube-scan/gate-report.ts) against a fake SonarQube, and steps of the workflows against fake commands, such as `gh` and `docker`. The CI workflow runs `mise run check:ci` on every push to a PR of this repo and to `main`. `mise run setup` installs `tsc` and the Node types.
+`mise run check` runs the linters and tests in [mise.toml](/mise.toml). The tests run [gate-report.ts](/sonarqube-scan/gate-report.ts) against a fake SonarQube, and steps of the workflows against fake commands, such as `gh` and `docker`. The CI workflow runs `mise run check:ci` on every push to a PR of this repo and to `main`. This check runs Oxlint and requires at least 80% line coverage and 80% branch coverage. `mise run setup` installs Oxlint, `tsc` and the Node types.
