@@ -24,12 +24,19 @@ run = "npx --no tsc"
 [tasks."lint:oxlint"]
 run = "npm run lint"
 
+# actions/github-script@v9 runs gate-report.ts on Node 24.
+[tasks."test:gate-report"]
+tools = { node = "24" }
+run = "node --test sonarqube-scan/gate-report.test.ts"
+
 [tasks."test:ci"]
+depends = ["test:gate-report"]
 run = "npm run test:ci"
 
 [tasks.test]
 description = "Every test"
-run = "node --test"
+depends = ["test:gate-report"]
+run = "node --test workflows-test/*.test.ts"
 
 [tasks.check]
 description = "Everything that must be green before a commit"

@@ -171,6 +171,6 @@ jobs:
               --jq '.workflow_runs[] | select(.conclusion == "success") | .head_sha' 2>/dev/null) &&
               grep -Fxq -- "$base" <<<"$verified"; then
               echo "verified-base=$base" >>"$GITHUB_OUTPUT"
-              echo "Verified CI for $base." >>"$GITHUB_STEP_SUMMARY"
+              echo "Metadata-only change. Reused CI for $base." >>"$GITHUB_STEP_SUMMARY"
             fi
           fi
