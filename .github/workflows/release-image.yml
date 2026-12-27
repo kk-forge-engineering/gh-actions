@@ -22,11 +22,11 @@ on:
         type: boolean
         default: false
       changelog-path:
-        description: Path to the changelog for a stable release approved by release-policy
+        description: Path to the changelog for a stable release
         type: string
         default: ""
       approved-version:
-        description: The stable release version emitted by release-policy
+        description: The stable release version emitted by release-policy, when the caller uses it
         type: string
         default: ""
     secrets:
@@ -98,7 +98,7 @@ jobs:
             echo "::error::mise run $VERSION_TASK printed «${version}», not one X.Y.Z line"
             exit 1
           fi
-          if [[ -n $CHANGELOG_PATH && $IS_DEV != true && $version != "$APPROVED_VERSION" ]]; then
+          if [[ -n $APPROVED_VERSION && $IS_DEV != true && $version != "$APPROVED_VERSION" ]]; then
             echo "::error::The version task printed $version, but release-policy approved $APPROVED_VERSION."
             exit 1
           fi
@@ -116,7 +116,7 @@ jobs:
                 exit 0
               fi
               echo "$tag is already released from this commit"
-            elif [[ -n $CHANGELOG_PATH && $IS_DEV != true ]]; then
+            elif [[ -n $APPROVED_VERSION && $IS_DEV != true ]]; then
               echo "::error::$tag already points to another commit. $RAISE_VERSION"
               exit 1
             else
@@ -178,7 +178,7 @@ jobs:
             echo "::error::The version job passed «${VERSION}» and «${TAG}»"
             exit 1
           fi
-          if [[ -n $CHANGELOG_PATH && $IS_DEV != true && $VERSION != "$APPROVED_VERSION" ]]; then
+          if [[ -n $APPROVED_VERSION && $IS_DEV != true && $VERSION != "$APPROVED_VERSION" ]]; then
             echo "::error::The version job did not use the version approved by release-policy."
             exit 1
           fi
@@ -199,7 +199,7 @@ jobs:
                 esac
               fi
               echo "$TAG was released from this commit while this run waited"
-            elif [[ -n $CHANGELOG_PATH && $IS_DEV != true ]]; then
+            elif [[ -n $APPROVED_VERSION && $IS_DEV != true ]]; then
               echo "::error::$TAG already points to another commit. $RAISE_VERSION"
               exit 1
             else
@@ -210,7 +210,7 @@ jobs:
             echo "release=true" >>"$GITHUB_OUTPUT"
           fi
 
-      - name: Read the approved release notes
+      - name: Read the release notes
         if: ${{ steps.free.outputs.release == 'true' && !inputs.dev && inputs.changelog-path != '' }}
         env:
           CHANGELOG_PATH: ${{ inputs.changelog-path }}

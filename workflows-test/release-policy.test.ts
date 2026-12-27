@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { gitFixtureEnv } from './git-fixture.ts';
 import { stepScript } from './step.ts';
 
 const initial = '# Changelog\n\n## [Unreleased]\n\n[Unreleased]: https://example.test/compare/v1.2.11...HEAD\n';
@@ -16,7 +17,8 @@ const script = stepScript('release-policy.yml', 'Check release metadata');
 const fixture = (t: { after: (cleanup: () => void) => void }) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'release-policy-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const git = (...args: string[]): string => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+  const git = (...args: string[]): string =>
+    execFileSync('git', args, { cwd: dir, encoding: 'utf8', env: gitFixtureEnv }).trim();
   const put = (name: string, value: string) => {
     const file = path.join(dir, name);
     mkdirSync(path.dirname(file), { recursive: true });
@@ -63,7 +65,7 @@ const fixture = (t: { after: (cleanup: () => void) => void }) => {
     put('calls', '');
     const result = spawnSync('/usr/bin/env', ['bash', '-c', options.script ?? script], {
       cwd: dir, encoding: 'utf8', env: {
-        ...process.env, PATH: `${dir}/bin${path.delimiter}${process.env.PATH}`,
+        ...gitFixtureEnv, PATH: `${dir}/bin${path.delimiter}${gitFixtureEnv.PATH}`,
         GITHUB_EVENT_NAME: event, GITHUB_EVENT_PATH: path.join(dir, 'event'),
         GITHUB_SHA: git('rev-parse', 'HEAD'), GITHUB_REF: 'refs/heads/main', DEFAULT_BRANCH: 'main',
         GITHUB_OUTPUT: path.join(dir, 'out'), GITHUB_STEP_SUMMARY: path.join(dir, 'summary'),
@@ -235,6 +237,60 @@ void test('CI rechecks the exact diff before reusing its base', (t) => {
   assert.equal(repo.run({base, verified: base, script: proof}).outputs, '');
 });
 
+for (const step of ['Pick the version', 'Check the version is still free']) {
+  const checkExistingTag = (t: Parameters<typeof fixture>[0], approvedVersion: string) => {
+    const repo = fixture(t);
+    repo.put('src/app.ts', 'new\n');
+    repo.commit();
+    repo.put('bin/mise', '#!/usr/bin/env bash\nprintf "1.2.11\\n"\n');
+    return repo.run({
+      script: stepScript('release-image.yml', step),
+      env: {
+        APPROVED_VERSION: approvedVersion, IS_DEV: 'false', VERSION_TASK: 'version',
+        VERSION: '1.2.11', TAG: 'v1.2.11', RAISE_VERSION: 'Raise the version',
+      },
+    });
+  };
+
+  void test(`${step} warns when a tag points to another commit with a changelog alone`, (t) => {
+    const result = checkExistingTag(t, '');
+    assert.equal(result.status, 0, result.text);
+    assert.match(result.text, /::warning::v1\.2\.11 /);
+    assert.match(result.outputs, /^release=false$/m);
+    assert.doesNotMatch(result.outputs, /^release=true$/m);
+  });
+
+  void test(`${step} fails when an approved tag points to another commit`, (t) => {
+    const result = checkExistingTag(t, '1.2.11');
+    assert.equal(result.status, 1, result.text);
+    assert.match(result.text, /::error::v1\.2\.11 already points to another commit/);
+    assert.doesNotMatch(result.outputs, /^release=true$/m);
+  });
+
+  void test(`${step} accepts a changelog without Release policy approval`, (t) => {
+    const repo = fixture(t);
+    repo.put('bin/mise', '#!/usr/bin/env bash\nprintf "1.2.12\\n"\n');
+    const env = {
+      APPROVED_VERSION: '', IS_DEV: 'false', VERSION_TASK: 'version', VERSION: '1.2.12', TAG: 'v1.2.12',
+    };
+    const script = stepScript('release-image.yml', step);
+    const result = repo.run({script, env});
+    assert.equal(result.status, 0, `${step}: ${result.text}`);
+    assert.match(result.outputs, /^release=true$/m);
+  });
+
+  void test(`${step} rejects a version that differs from the approved version`, (t) => {
+    const repo = fixture(t);
+    repo.put('bin/mise', '#!/usr/bin/env bash\nprintf "1.2.12\\n"\n');
+    const result = repo.run({
+      script: stepScript('release-image.yml', step),
+      env: { APPROVED_VERSION: '1.2.13', IS_DEV: 'false', VERSION_TASK: 'version', VERSION: '1.2.12', TAG: 'v1.2.12' },
+    });
+    assert.equal(result.status, 1, result.text);
+    assert.doesNotMatch(result.outputs, /^release=true$/m);
+  });
+}
+
 void test('image release uses the approved version, extracts its notes and refuses a late tag conflict', (t) => {
   const repo = fixture(t);
   repo.put('VERSION', '1.2.12\n');
@@ -245,7 +301,7 @@ void test('image release uses the approved version, extracts its notes and refus
   const wrongVersion = repo.run({script: free, env: {...env, APPROVED_VERSION: '1.2.13'}});
   assert.equal(wrongVersion.status, 1);
   assert.match(wrongVersion.text, /did not use the version approved/);
-  const notes = repo.run({script: stepScript('release-image.yml', 'Read the approved release notes'), env});
+  const notes = repo.run({script: stepScript('release-image.yml', 'Read the release notes'), env});
   assert.equal(notes.status, 0, notes.text);
   assert.equal(repo.read('changelog-notes').trim(), `### Security\n${entry}`);
   const publish = stepScript('release-image.yml', 'Publish the release');

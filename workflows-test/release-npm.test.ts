@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
+import { gitFixtureEnv } from './git-fixture.ts';
 import { stepScript } from './step.ts';
 
 const WORKFLOW = 'release-npm.yml';
@@ -14,8 +15,10 @@ after(() => rmSync(root, { recursive: true, force: true }));
 
 const bin = path.join(root, 'bin');
 mkdirSync(bin);
-// The fake gh logs each call.
-writeFileSync(path.join(bin, 'gh'), '#!/usr/bin/env bash\necho "$*" >>"$FAKE_CALLS"\n', { mode: 0o755 });
+// The fake gh records each argument, including newlines in the release notes.
+writeFileSync(path.join(bin, 'gh'), '#!/usr/bin/env bash\nprintf "%s\\0" "$@" >>"$FAKE_CALLS"\n', { mode: 0o755 });
+
+const changelogNotes = '\n### Added\n- Render `$(printf literal)` and "quotes".';
 
 /** Runs a step as GitHub runs a bash `run:`, in `cwd`, and returns its exit status, output, outputs and gh calls. */
 const runStep = (name: string, cwd: string, env: Record<string, string>) => {
@@ -27,24 +30,29 @@ const runStep = (name: string, cwd: string, env: Record<string, string>) => {
   const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', stepScript(WORKFLOW, name)], {
     cwd,
     env: {
-      ...process.env,
-      PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+      ...gitFixtureEnv,
+      PATH: `${bin}${path.delimiter}${gitFixtureEnv.PATH}`,
       GITHUB_REPOSITORY: 'o/r',
       ...Object.fromEntries(Object.entries(files).map(([key, file]) => [key, path.join(dir, file)])),
       ...env,
     },
     encoding: 'utf8',
   });
-  const read = (file: string): string[] => readFileSync(path.join(dir, file), 'utf8').split('\n').filter(Boolean);
-  const outputs = Object.fromEntries(read('output').map((line) => {
+  const output = readFileSync(path.join(dir, 'output'), 'utf8');
+  const multiline = /^notes<<([^\n]+)\n([\s\S]*?)\n\1$/m.exec(output);
+  const outputs = Object.fromEntries(output.replace(multiline?.[0] ?? '', '').split('\n').filter(Boolean).map((line) => {
     const [key, value] = line.split(/=(.*)/s);
     return [key, value] as const;
   }));
-  return { status: result.status, stdout: result.stdout, outputs, calls: read('calls') };
+  if (multiline) {
+    outputs.notes = multiline[2];
+  }
+  const calls = readFileSync(path.join(dir, 'calls'), 'utf8').split('\0').slice(0, -1);
+  return { status: result.status, stdout: result.stdout, outputs, calls };
 };
 
 const git = (cwd: string, ...args: string[]): string =>
-  execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } }).trim();
+  execFileSync('git', args, { cwd, encoding: 'utf8', env: gitFixtureEnv }).trim();
 
 const writePackage = (dir: string, name: string, version: string): void => {
   mkdirSync(dir, { recursive: true });
@@ -58,6 +66,11 @@ void describe('Pick the version', () => {
   writePackage(repo, '@o/tool', '1.0.0');
   writePackage(path.join(repo, 'packages/viewer'), '@o/viewer', '1.0.0');
   writePackage(path.join(repo, 'packages/editor'), '@o/editor', '0.1.0');
+  writePackage(path.join(repo, 'packages/missing'), '@o/missing', '1.0.0');
+  writePackage(path.join(repo, 'packages/draft'), '@o/draft', '1.0.0');
+  writeFileSync(path.join(repo, 'packages/viewer/CHANGELOG.md'),
+    `## [Unreleased]\n- Upcoming.\n\n## [1.0.0] - 2026-12-27\n${changelogNotes}\n\n## [0.9.0]\n- Older.\n`);
+  writeFileSync(path.join(repo, 'packages/draft/CHANGELOG.md'), '## [Unreleased]\n- Upcoming.\n');
   git(repo, 'add', '.');
   git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'first');
   const first = git(repo, 'rev-parse', 'HEAD');
@@ -85,7 +98,21 @@ void describe('Pick the version', () => {
   void test('releases a package in a folder under its name without the scope as the prefix', () => {
     const { status, outputs } = pick({ PACKAGE_DIR: 'packages/viewer' });
     assert.equal(status, 0);
-    assert.deepEqual(outputs, { name: '@o/viewer', version: '1.0.0', tag: 'viewer-v1.0.0', release: 'true' });
+    assert.deepEqual(outputs, { name: '@o/viewer', version: '1.0.0', tag: 'viewer-v1.0.0', release: 'true', notes: changelogNotes });
+  });
+
+  void test('fails before releasing a package without a changelog', () => {
+    const { status, stdout, outputs } = pick({ PACKAGE_DIR: 'packages/missing' });
+    assert.equal(status, 1);
+    assert.match(stdout, /::error::Missing packages\/missing\/CHANGELOG\.md/);
+    assert.equal(outputs.release, undefined);
+  });
+
+  void test('fails before releasing a version without changelog notes', () => {
+    const { status, stdout, outputs } = pick({ PACKAGE_DIR: 'packages/draft' });
+    assert.equal(status, 1);
+    assert.match(stdout, /::error::packages\/draft\/CHANGELOG\.md has no notes for 1\.0\.0/);
+    assert.equal(outputs.release, undefined);
   });
 
   void test('skips a version tagged on another commit, with a warning that names the folder', () => {
@@ -153,10 +180,12 @@ void describe('Tag the release', () => {
       NAME: '@o/viewer',
       TAG: 'viewer-v0.2.0',
       VERSION: '0.2.0',
+      RELEASE_NOTES: changelogNotes,
     });
     assert.equal(status, 0);
     assert.deepEqual(calls, [
-      'release create viewer-v0.2.0 --repo o/r --target abc123 --title viewer-v0.2.0 --notes https://www.npmjs.com/package/@o/viewer/v/0.2.0',
+      'release', 'create', 'viewer-v0.2.0', '--repo', 'o/r', '--target', 'abc123', '--title', 'viewer-v0.2.0',
+      '--notes', `${changelogNotes}\n\nhttps://www.npmjs.com/package/@o/viewer/v/0.2.0`,
     ]);
   });
 });
