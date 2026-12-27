@@ -28,6 +28,7 @@ jobs:
       contents: read
     outputs:
       name: ${{ steps.version.outputs.name }}
+      notes: ${{ steps.version.outputs.notes }}
       release: ${{ steps.version.outputs.release }}
       tag: ${{ steps.version.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
@@ -87,6 +88,22 @@ jobs:
             echo "release=false" >>"$GITHUB_OUTPUT"
             exit 0
           fi
+          changelog="$PACKAGE_DIR/CHANGELOG.md"
+          if [ ! -f "$changelog" ]; then
+            echo "::error::Missing $changelog for $name $version"
+            exit 1
+          fi
+          notes=$(awk -v heading="$version" '
+            /^## / { active = ($2 == "[" heading "]"); next }
+            /^\[[^]]+\]: / { active = 0 }
+            active { print }
+          ' <"$changelog")
+          if ! grep -q '[^[:space:]]' <<<"$notes"; then
+            echo "::error::$changelog has no notes for $version"
+            exit 1
+          fi
+          delimiter=$(openssl rand -hex 16)
+          printf 'notes<<%s\n%s\n%s\n' "$delimiter" "$notes" "$delimiter" >>"$GITHUB_OUTPUT"
           echo "Releasing $name $version"
           echo "release=true" >>"$GITHUB_OUTPUT"
 
@@ -188,8 +205,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NAME: ${{ needs.version.outputs.name }}
+          RELEASE_NOTES: ${{ needs.version.outputs.notes }}
           TAG: ${{ needs.version.outputs.tag }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
+          printf -v notes '%s\n\n%s' "$RELEASE_NOTES" "https://www.npmjs.com/package/$NAME/v/$VERSION"
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" \
-            --notes "https://www.npmjs.com/package/$NAME/v/$VERSION"
+            --notes "$notes"
