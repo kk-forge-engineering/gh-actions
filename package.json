@@ -3,7 +3,20 @@
   "private": true,
   "type": "module",
   "devDependencies": {
+    "@kk-forge/oxlint-config": "^15.0.0",
     "@types/node": "^24.19.2",
+    "oxlint": "^1.99.0",
+    "oxlint-tsgolint": "^7.1.2000",
     "typescript": "^7.0.2"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "npm",
+      "version": ">=11.18.0"
+    }
+  },
+  "scripts": {
+    "lint": "oxlint",
+    "test:ci": "node --test --experimental-test-coverage --test-coverage-include-all --test-coverage-exclude=\"**/*.test.ts\" --test-coverage-exclude=\"workflows-test/**\" --test-coverage-lines=80 --test-coverage-branches=80"
   }
 }

@@ -44,8 +44,7 @@ env:
 jobs:
   # The caller's tools run only in this job, which holds no registry token and no write token.
   version:
-    # A public repo never runs on the kk-forge runner, as in ci.yml: a pull request from a fork would run someone
-    # else's code on the kk-forge server. So a public repo runs on a hosted runner.
+    if: ${{ !github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","swarm"]') || 'ubuntu-26.04' }}
     permissions:
       contents: read
@@ -260,7 +259,7 @@ jobs:
           RECONCILE: ${{ steps.free.outputs.reconcile }}
         run: |
           set -euo pipefail
-          names=() contexts=() dockerfiles=()
+          names=() contexts=() dockerfiles=() refs=()
           while read -r name context dockerfile rest; do
             [ -n "$name" ] || continue
             if ! [[ "$name" =~ ^[a-z0-9][a-z0-9._-]*$ && -n "$context" && -n "$dockerfile" && -z "$rest" ]]; then
@@ -271,12 +270,9 @@ jobs:
               [ "$other" != "$name" ] || { echo "::error::$name is listed twice"; exit 1; }
             done
             names+=("$name") contexts+=("$context") dockerfiles+=("$dockerfile")
+            refs+=("dr.kk-forge.com/$name:$VERSION")
           done <<<"$IMAGES"
           [ -n "${names[0]:-}" ] || { echo "::error::images lists no image"; exit 1; }
-          refs=()
-          for name in "${names[@]}"; do
-            refs+=("dr.kk-forge.com/$name:$VERSION")
-          done
           verify_existing() {
             local ref=$1 actual
             docker buildx imagetools inspect --format '{{json .Image}}' "$ref" |
@@ -327,9 +323,9 @@ jobs:
           done
           for i in "${!names[@]}"; do
             [[ ${existing[i]:-} != true ]] || continue
-            cache=()
+            options=(--metadata-file "$RUNNER_TEMP/build.json")
             if [ "$SHOULD_USE_GHA_CACHE" = true ]; then
-              cache=(--cache-from "type=gha,scope=dev/${names[$i]}" --cache-to "type=gha,scope=dev/${names[$i]},mode=max")
+              options+=(--cache-from "type=gha,scope=dev/${names[$i]}" --cache-to "type=gha,scope=dev/${names[$i]},mode=max")
             fi
             # --provenance=false pushes a plain manifest, so the digest the log shows is the image itself.
             docker buildx build "${contexts[$i]}" --file "${dockerfiles[$i]}" --platform linux/amd64 --push --provenance=false \
@@ -337,8 +333,7 @@ jobs:
               --label "org.opencontainers.image.version=$VERSION" \
               --label "org.opencontainers.image.revision=$GITHUB_SHA" \
               --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-              "${cache[@]}" \
-              --metadata-file "$RUNNER_TEMP/build.json"
+              "${options[@]}"
             digest=$(sed -n 's/^ *"containerimage.digest": *"\(sha256:[0-9a-f]\{64\}\)".*/\1/p' "$RUNNER_TEMP/build.json")
             if [ -z "$digest" ]; then
               echo "::error::The build of ${names[$i]} reported no image digest"

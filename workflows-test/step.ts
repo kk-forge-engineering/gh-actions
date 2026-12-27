@@ -11,7 +11,9 @@ export const stepScript = (workflow: string, name: string): string => {
   const indent = (line: string): number => line.length - line.trimStart().length;
   const body: string[] = [];
   for (const line of lines.slice(run + 1)) {
-    if (line.trim() !== '' && indent(line) <= indent(lines[run])) break;
+    if (line.trim() !== '' && indent(line) <= indent(lines[run])) {
+      break;
+    }
     body.push(line);
   }
   const margin = indent(body[0]);

@@ -1,8 +1,8 @@
 [tools]
 actionlint = "1"
 shellcheck = "0"
-# The Node that actions/github-script@v9 runs gate-report.ts on.
-node = "24"
+# Node 26 bundles npm with install script approval.
+node = "26"
 
 [tasks.setup]
 description = "Install every dependency"
@@ -10,7 +10,7 @@ run = "npm ci"
 
 [tasks.lint]
 description = "Every linter"
-depends = ["lint:actionlint", "lint:tsc"]
+depends = ["lint:actionlint", "lint:tsc", "lint:oxlint"]
 
 # actionlint also runs shellcheck over every `run:` script in the workflows.
 [tasks."lint:actionlint"]
@@ -21,9 +21,22 @@ run = "actionlint"
 description = "Check the TypeScript types"
 run = "npx --no tsc"
 
+[tasks."lint:oxlint"]
+run = "npm run lint"
+
+# actions/github-script@v9 runs gate-report.ts on Node 24.
+[tasks."test:gate-report"]
+tools = { node = "24" }
+run = "node --test sonarqube-scan/gate-report.test.ts"
+
+[tasks."test:ci"]
+depends = ["test:gate-report"]
+run = "npm run test:ci"
+
 [tasks.test]
 description = "Every test"
-run = "node --test"
+depends = ["test:gate-report"]
+run = "node --test workflows-test/*.test.ts"
 
 [tasks.check]
 description = "Everything that must be green before a commit"
@@ -31,4 +44,4 @@ depends = ["lint", "test"]
 
 [tasks."check:ci"]
 description = "check, as CI runs it"
-depends = ["lint", "test"]
+depends = ["lint", "test:ci"]
