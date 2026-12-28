@@ -1,8 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
+import { inputFilter } from './inputs.mts';
 
 const {
-  VERSION_PATH: versionPath = '', CHANGELOG_PATH: changelogPath = '', CI_WORKFLOW: workflow = '',
+  VERSION_PATH: versionPath = '', CHANGELOG_PATH: changelogPath = '', CI_WORKFLOW: workflow = '', INPUT_MAP: mapPath = '',
   TAG_PREFIX: prefix = '', DEFAULT_BRANCH: branch = '', GITHUB_EVENT_NAME: event,
   GITHUB_EVENT_PATH: eventPath = '', GITHUB_REPOSITORY: repository,
   GITHUB_OUTPUT: outputPath = '', GITHUB_STEP_SUMMARY: summaryPath = '',
@@ -11,6 +13,7 @@ const {
 const output = (line: string) => appendFileSync(outputPath, line + '\n');
 const summary = (line: string) => appendFileSync(summaryPath, line + '\n');
 const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const isPackage = versionPath === 'package.json' || versionPath.endsWith('/package.json');
 // GNU grep's UTF-8 space class excludes non-breaking spaces, unlike JavaScript's \s.
 const isNote = (line: string) => /^- (?:\S|[\u00a0\u2007\u202f\ufeff])/u.test(line);
 
@@ -41,12 +44,20 @@ function git(...args: string[]) {
 }
 
 function validateInputs() {
-  for (const path of [versionPath, changelogPath]) {
+  for (const path of [changelogPath, ...[mapPath, versionPath].filter(Boolean)]) {
     requirePolicy(path.split('/').every(part => /^[A-Za-z0-9_.-]+$/.test(part) && part !== '.' && part !== '..'),
       'Invalid metadata path');
   }
   requirePolicy(versionPath !== changelogPath && /^[A-Za-z0-9_.-]+\.ya?ml$/.test(workflow) &&
     /^([a-z0-9][a-z0-9._-]*)?$/.test(prefix), 'Invalid release policy inputs');
+}
+
+function filterAt(ref: string, json: string) {
+  return inputFilter({
+    json, changelog: changelogPath, isPrevious: ref !== process.env.GITHUB_SHA,
+    files: git('ls-tree', '-rz', '--name-only', ref).split('\0').filter(Boolean),
+    rootIndex: command('git', 'show', ref + ':CHANGELOG.md') ?? '',
+  });
 }
 
 function changes(base: string, head: string) {
@@ -55,10 +66,18 @@ function changes(base: string, head: string) {
   if (paths === undefined) {
     throw new Error('Could not compare release paths');
   }
-  if (!paths) {
-    return 'none';
+  const files = paths.split('\0').filter(Boolean);
+  const isMetadata = (path: string) => (!isPackage && path === versionPath) || path === changelogPath;
+  if (!mapPath) {
+    return {files, isAffected: files.some(path => !isMetadata(path))};
   }
-  return paths.split('\0').some(path => path && path !== versionPath && path !== changelogPath) ? 'tracked' : 'metadata';
+  const json = git('show', head + ':' + mapPath);
+  const current = filterAt(head, json);
+  // A PR can remove a dependency at the same time as it changes the former input.
+  const prior = command('git', 'show', base + ':' + mapPath);
+  const previous = prior && prior !== json && git('ls-tree', '--name-only', base, '--', changelogPath)
+    ? filterAt(base, prior) : current;
+  return {files, isAffected: files.some(path => !isMetadata(path) && (current(path) || previous(path)))};
 }
 
 function section(text: string, heading: string) {
@@ -105,7 +124,17 @@ function checkNotes({base, head, version}: {base: string; head: string; version:
       fields[2] === '-' && /^\d{4}-\d{2}-\d{2}$/.test(fields[3]);
   });
   requirePolicy(hasDatedSection, 'Add the dated section for ' + version);
-  requirePolicy(after.includes('[' + version + ']: ') && after.includes('[Unreleased]: '), 'Update the changelog comparison links');
+  const tag = prefix + 'v' + version;
+  const compare = process.env.GITHUB_SERVER_URL + '/' + repository + '/compare/';
+  const links = (text: string, name: string) => text.split('\n').filter(line => line.startsWith('[' + name + ']:'));
+  const oldLink = links(before, 'Unreleased')[0] ?? '';
+  const previous = oldLink.slice(('[Unreleased]: ' + compare).length, -'...HEAD'.length);
+  const target = previous ? compare + previous + '...' + tag
+    : process.env.GITHUB_SERVER_URL + '/' + repository + '/releases/tag/' + tag;
+  requirePolicy((!previous || (oldLink === '[Unreleased]: ' + compare + previous + '...HEAD' &&
+    previous.startsWith(prefix + 'v') && command('git', 'rev-parse', '--verify', 'refs/tags/' + previous + '^{commit}') !== undefined)) &&
+    links(after, version).join() === '[' + version + ']: ' + target &&
+    links(after, 'Unreleased').join() === '[Unreleased]: ' + compare + tag + '...HEAD', 'Update the changelog comparison links');
   const notes = new Set(section(after, version));
   requirePolicy([...notes].some(isNote), 'The release section needs notes');
   const unreleased = new Set(section(after, 'Unreleased'));
@@ -129,7 +158,7 @@ function reportChanges({head, tag, tagCommit}: {head: string; tag: string; tagCo
   const latest = tags.split('\n').find(name => semver.test(name.slice(prefix.length + 1)) && published.has(name));
   if (!latest) {
     summary('No published tag for this artifact.');
-  } else if (changes('refs/tags/' + latest, head) === 'tracked') {
+  } else if (changes('refs/tags/' + latest, head).isAffected) {
     summary('есть невыпущенные изменения с ' + latest);
   }
   if (tagCommit && !published.has(tag)) {
@@ -145,6 +174,45 @@ function verifyBase(base: string) {
     output('verified-base=' + base);
     summary('Metadata-only change. Reused CI for ' + base + '.');
   }
+}
+
+function readPackage(ref: string, path: string) {
+  const data: unknown = JSON.parse(git('show', ref + ':' + path));
+  if (!data || typeof data !== 'object' || !('version' in data) || typeof data.version !== 'string') {
+    throw new Error('Missing version in ' + path);
+  }
+  return data;
+}
+
+function versionAt(ref: string) {
+  if (!versionPath) {
+    // A tag-only project records the intended version in the dated changelog heading.
+    const text = command('git', 'show', ref + ':' + changelogPath) ?? '';
+    return /^## \[(\d+\.\d+\.\d+)\] - /m.exec(text)?.[1] ?? '';
+  }
+  return isPackage ? String(readPackage(ref, versionPath).version) : git('show', ref + ':' + versionPath);
+}
+
+function checkPackage({base, head, version}: {base: string; head: string; version: string}) {
+  const lock = versionPath.slice(0, -'package.json'.length) + 'package-lock.json';
+  const paths = [versionPath];
+  if (git('ls-tree', '--name-only', base, '--', lock)) {
+    paths.push(lock);
+  }
+  for (const path of paths) {
+    const expected = readPackage(base, path);
+    expected.version = version;
+    if (path === lock && 'packages' in expected) {
+      const {packages} = expected;
+      const root = packages && typeof packages === 'object' && '' in packages && packages[''];
+      if (!root || typeof root !== 'object' || !('version' in root)) {
+        throw new Error('Missing root version in ' + lock);
+      }
+      root.version = version;
+    }
+    requirePolicy(isDeepStrictEqual(expected, readPackage(head, path)), 'Only update the package version in ' + path);
+  }
+  return paths;
 }
 
 function check() {
@@ -167,29 +235,42 @@ function check() {
   requirePolicy(command('git', 'cat-file', '-e', base + '^{commit}') !== undefined, 'The comparison commit is unavailable');
   validateInputs();
   const diff = changes(base, head);
-  const oldVersion = git('show', base + ':' + versionPath);
-  const version = git('show', head + ':' + versionPath);
-  requirePolicy(semver.test(oldVersion) && semver.test(version), 'VERSION must contain one X.Y.Z line');
+  const isNewPart = Boolean(mapPath && versionPath && !git('ls-tree', '--name-only', base, '--', versionPath));
+  const oldVersion = isNewPart ? '' : versionAt(base);
+  const version = versionAt(head);
+  const isInitialLog = !versionPath && !git('ls-tree', '--name-only', base, '--', changelogPath);
+  const hasVersion = Boolean(versionPath || oldVersion || version);
+  requirePolicy(!hasVersion || (semver.test(version) && (isNewPart || !versionPath && !oldVersion || semver.test(oldVersion))),
+    'VERSION must contain one X.Y.Z line');
   const tag = prefix + 'v' + version;
   const tagCommit = command('git', 'rev-parse', '-q', '--verify', 'refs/tags/' + tag + '^{commit}');
-  if (version !== oldVersion) {
-    requirePolicy(diff === 'metadata', 'Raise VERSION in a separate PR with only VERSION and CHANGELOG.md');
-    const previous = oldVersion.split('.');
+  const isMetadata = diff.files.length > 0 && diff.files.every(path => path === changelogPath || (!isPackage && path === versionPath));
+  if (version !== oldVersion && !isInitialLog && !isNewPart) {
+    const paths = isPackage ? checkPackage({base, head, version}) : [versionPath];
+    requirePolicy(diff.files.every(path => path === changelogPath || paths.includes(path)),
+      'Raise VERSION in a separate PR with only VERSION and CHANGELOG.md');
+    const previous = (oldVersion || '0.0.0').split('.');
     const current = version.split('.');
     const index = current.findIndex((part, i) => part !== previous[i]);
-    requirePolicy(BigInt(current[index]) > BigInt(previous[index]), 'VERSION must increase');
+    requirePolicy(index >= 0 && BigInt(current[index]) > BigInt(previous[index]), 'VERSION must increase');
     requirePolicy(!tagCommit || tagCommit === head, 'Release tag ' + tag + ' already points to another commit');
     checkNotes({base, head, version});
     if (!isPr) {
       output('release=true');
       output('release-version=' + version);
     }
+  } else if (!isPr && !versionPath) {
+    const latest = git('tag', '--merged', head, '--list', prefix + 'v*', '--sort=-version:refname')
+      .split('\n').find(name => semver.test(name.slice(prefix.length + 1)));
+    if (latest && changes('refs/tags/' + latest, head).isAffected) {
+      summary('есть невыпущенные изменения с ' + latest);
+    }
   } else if (!isPr) {
     reportChanges({head, tag, tagCommit});
-  } else if (diff === 'tracked' && !command('jq', '-e', 'any(.pull_request.labels[]?; .name == "без записи")', eventPath)) {
+  } else if ((isNewPart || diff.isAffected) && !command('jq', '-e', 'any(.pull_request.labels[]?; .name == "без записи")', eventPath)) {
     checkEntry(base, head);
   }
-  if (diff === 'metadata' && command('git', 'rev-parse', 'HEAD^1') === base) {
+  if (isMetadata && command('git', 'rev-parse', 'HEAD^1') === base) {
     verifyBase(base);
   }
 }
@@ -197,6 +278,7 @@ function check() {
 try {
   check();
 } catch (error) {
-  process.stderr.write('::error::' + (error instanceof Error ? error.message : 'Release policy failed') + '\n');
+  const message = error instanceof Error ? error.message : 'Release policy failed';
+  process.stderr.write('::error::' + message.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A') + '\n');
   process.exitCode = 1;
 }

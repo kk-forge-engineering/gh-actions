@@ -1,0 +1,7 @@
+{
+  "actions": {
+    "changelog": "CHANGELOG.md",
+    "paths": [".github/workflows/", "release-policy/", "sonarqube-scan/"],
+    "exclude": ["sonarqube-scan/gate-report.test.ts", "sonarqube-scan/README.md"]
+  }
+}

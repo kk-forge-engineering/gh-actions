@@ -27,7 +27,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 env:
   # Unless minimum_release_age is set, mise hides a version released lately, so a pin floating on its major, such as
@@ -35,6 +35,27 @@ env:
   MISE_MINIMUM_RELEASE_AGE: "0"
 
 jobs:
+  test-changelog:
+    if: github.repository == 'kk-forge-engineering/gh-actions'
+    runs-on: ubuntu-26.04
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Exercise this repo's candidate like the rest of the test suite, without an API token.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - run: node release-policy/main.mts
+        env:
+          INPUT_MAP: .github/release-inputs.json
+          CHANGELOG_PATH: CHANGELOG.md
+          CI_WORKFLOW: ci.yml
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+
   ci:
     # A public repo, or a PR whose head is outside the repo, never runs on the kk-forge runner: it would run someone
     # else's code on the kk-forge server. Such a run goes to a hosted runner.
@@ -81,7 +102,7 @@ jobs:
           [[ $base == "$VERIFIED_BASE" && $base =~ ^[0-9a-f]{40}$ ]] || exit 0
           git merge-base --is-ancestor "$base" HEAD || exit 0
           changed=$(git diff --no-renames --name-only "$base" HEAD)
-          [[ -n $changed && -n $VERSION_PATH && -n $CHANGELOG_PATH ]] || exit 0
+          [[ -n $changed && -n $CHANGELOG_PATH ]] || exit 0
           while IFS= read -r path; do
             [[ $path == "$VERSION_PATH" || $path == "$CHANGELOG_PATH" ]] || exit 0
           done <<<"$changed"

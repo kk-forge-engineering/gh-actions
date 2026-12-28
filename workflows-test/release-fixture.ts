@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { gitFixtureEnv } from './git-fixture.ts';
 
-export const initial = '# Changelog\n\n## [Unreleased]\n\n[Unreleased]: https://example.test/compare/v1.2.11...HEAD\n';
+export const initial = '# Changelog\n\n## [Unreleased]\n\n[Unreleased]: https://example.test/owner/repo/compare/v1.2.11...HEAD\n';
+export const entry = '- Protect client identities.';
+export const unreleased = initial.replace('## [Unreleased]\n', `## [Unreleased]\n\n### Security\n${entry}\n`);
+export const released = initial.replace('## [Unreleased]\n', `## [Unreleased]\n\n## [1.2.12] - 2026-12-03\n\n### Security\n${entry}\n`)
+  .replace('v1.2.11...HEAD', 'v1.2.12...HEAD') + '[1.2.12]: https://example.test/owner/repo/compare/v1.2.11...v1.2.12\n';
+
 const policy = path.resolve(import.meta.dirname, '../release-policy/main.mts');
 
 export const newFixture = (t: { after: (cleanup: () => void) => void }) => {

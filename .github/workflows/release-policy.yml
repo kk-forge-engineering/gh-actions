@@ -4,8 +4,13 @@ on:
   workflow_call:
     inputs:
       version-path:
-        required: true
+        description: VERSION or package.json. Omit for a tag-only project.
         type: string
+        default: ""
+      input-map:
+        description: Repository path to the JSON map of artifacts and their dependencies
+        type: string
+        default: ""
       changelog-path:
         required: true
         type: string
@@ -45,6 +50,7 @@ jobs:
         uses: kk-forge-engineering/gh-actions/release-policy@v6
         env:
           VERSION_PATH: ${{ inputs.version-path }}
+          INPUT_MAP: ${{ inputs.input-map }}
           CHANGELOG_PATH: ${{ inputs.changelog-path }}
           CI_WORKFLOW: ${{ inputs.ci-workflow }}
           TAG_PREFIX: ${{ inputs.tag-prefix }}
