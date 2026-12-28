@@ -1,0 +1,12 @@
+name: Check release metadata
+description: Check the caller's release metadata against its Git history and published releases.
+outputs:
+  verified-base:
+    description: Exact base commit with a successful push run for a metadata-only change
+  release:
+    description: Whether this push approves a release
+  release-version:
+    description: Version approved for release
+runs:
+  using: node24
+  main: main.mts
