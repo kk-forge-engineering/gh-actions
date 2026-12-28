@@ -1,13 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { initial, newFixture } from './release-fixture.ts';
+import { entry, newFixture, released, unreleased } from './release-fixture.ts';
 import { stepScript } from './step.ts';
-
-const entry = '- Protect client identities.';
-const unreleased = initial.replace('## [Unreleased]\n', `## [Unreleased]\n\n### Security\n${entry}\n`);
-const released = initial.replace('## [Unreleased]\n', `## [Unreleased]\n\n## [1.2.12] - 2026-12-03\n\n### Security\n${entry}\n`)
-  .replace('v1.2.11...HEAD', 'v1.2.12...HEAD') + '[1.2.12]: https://example.test/compare/v1.2.11...v1.2.12\n';
 
 void test('the hosted workflow runs the tested Node action outside the caller checkout', () => {
   const workflow = readFileSync(new URL('../.github/workflows/release-policy.yml', import.meta.url), 'utf8');
@@ -314,6 +309,8 @@ void test('CI rechecks the exact diff before reusing its base', (t) => {
   const accepted = repo.run({base, verified: base, script: proof});
   assert.equal(accepted.status, 0, accepted.text);
   assert.match(accepted.outputs, new RegExp(`base=${base}`));
+  const tagOnly = repo.run({base, verified: base, script: proof, env: {VERSION_PATH: ''}});
+  assert.equal(tagOnly.outputs, accepted.outputs);
   repo.put('src/app.ts', 'changed\n');
   repo.commit();
   assert.equal(repo.run({base, verified: base, script: proof}).outputs, '');

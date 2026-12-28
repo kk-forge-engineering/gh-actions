@@ -19,7 +19,7 @@ Reusable GitHub workflows and actions. Pin them to the major tag, `@v6`. `v4` ha
       secrets: { SONAR_TOKEN: "${{ secrets.SONAR_TOKEN }}" }
   ```
 
-- [Release policy](/.github/workflows/release-policy.yml) checks one artifact against the whole tracked tree. The caller declares its version and changelog paths, tag prefix, and CI workflow filename. An ordinary PR that changes any path outside the two release metadata files needs an Unreleased entry or the explicit `без записи` label. The policy checks both paths of a rename and the old path of a deletion. Raise the version in a separate PR that changes only the version and changelog files. Move all Unreleased entries into the dated release section and update the comparison links. On a push to the default branch, if the version stays the same, the policy reports changes outside those two files since the highest published stable version reachable from the commit.
+- [Release policy](/.github/workflows/release-policy.yml) checks one independently released artifact per call. Declare its changelog, version source, tag prefix and CI workflow filename. An ordinary PR that changes a build input needs a new Unreleased entry for each affected release or the explicit `без записи` label. Both paths of a rename and the old path of a deletion count. Move pending entries into a dated section in a separate release PR and update the comparison links. On the default branch the summary compares inputs with the latest published stable tag. See [release inputs](#release-inputs).
   Include `labeled` and `unlabeled` among the caller's PR activity types so the policy runs again when the label changes. A caller passes `actions: read` and `contents: read` to the policy job. Require that job in the repo's branch checks. Pass the policy job's `verified-base` output to CI as `verified-release-base`, with the same paths as `release-version-path` and `release-changelog-path`. CI checks its own checkout before reusing tests, lint and SonarQube from that base. A stable release job needs both jobs and runs only when both succeed and `needs.release-policy.outputs.release == 'true'`. Pass the same changelog path to Release image, and pass `release-version` from the policy job as `approved-version`. A manual dev release continues through full CI.
 
 - [Release image](/.github/workflows/release-image.yml) builds a package's images, pushes them to `dr.kk-forge.com` under the package's version, and publishes a GitHub Release `<tag-prefix>v<version>`. The Release body lists `dr.kk-forge.com/<name>:<version>` for each image. For a stable release, `changelog-path` adds the `## [X.Y.Z]` section as release notes. When the caller passes `approved-version`, the stable version must match it and the workflow fails if the Git tag points to another commit. Omitting `approved-version` skips the Release policy version comparison. In that case, if the Git tag points to another commit, the workflow warns and skips the release, even with `changelog-path`. An existing image tag stays unchanged. If the workflow finds the image tag in the registry, it fails unless a stable run with `changelog-path` can reuse the image from the same commit. If the Git tag points to the same commit, development runs and stable runs without `changelog-path` succeed without publishing again. For a stable run with `changelog-path`, the workflow checks the GitHub Release if the tag points to the same commit. If the GitHub Release is missing, the run verifies every image and publishes the GitHub Release. If the GitHub Release is a prerelease, the run fails. If the GitHub Release is already published as stable, the run succeeds without publishing again. A private repo builds on the self-hosted runner, a public one on a hosted runner. Each input's meaning is in the workflow's `inputs`. What the inputs leave out:
@@ -63,6 +63,25 @@ Reusable GitHub workflows and actions. Pin them to the major tag, `@v6`. `v4` ha
   ```
 
 project-orchestration deploys the references a Release lists ([Release and deploy](https://github.com/kk-forge-engineering/project-orchestration/blob/main/docs/release-and-deploy.md)).
+
+## Release inputs
+
+This repository has [one history](CHANGELOG.md) for its workflows and actions. The inputs below describe the implementation on main. Before adopting them, check that the pinned major contains the new action and workflow.
+
+Pass `version-path` for a plain VERSION file or an npm package.json. Keep changes to the adjacent package-lock.json limited to its root version fields. Package changes run full CI. For tag-only projects omit the path and put the next version in the first dated changelog heading. No action creates a tag in this check.
+
+Without `input-map`, every path outside the release metadata counts. To scope the check, pass the path of a JSON file such as [.github/release-inputs.json](.github/release-inputs.json). Each key names an artifact or internal dependency. File names match exactly. Directory prefixes end in a slash. Exclusions apply to their own node only.
+
+```json
+{
+  "web": {"paths":["apps/web/"], "changelog":"apps/web/CHANGELOG.md", "dependsOn":["editor"]},
+  "desktop": {"paths":["apps/desktop/"], "changelog":"apps/desktop/CHANGELOG.md", "dependsOn":["editor"]},
+  "editor": {"paths":["packages/editor/"], "dependsOn":["geometry"]},
+  "geometry": {"paths":["packages/geometry/"], "exclude":["packages/geometry/tests/"]}
+}
+```
+
+Call the policy once for each declared changelog using the same map and the matching `changelog-path`. A geometry change in this example needs entries for web and desktop. Link both from the root CHANGELOG.md with relative Markdown links. Declare new apps and packages in the map when adding their manifests. Internal libraries reach their consumers through `dependsOn`.
 
 ## Actions
 
