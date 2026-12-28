@@ -1,90 +1,82 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { gitFixtureEnv } from './git-fixture.ts';
+import { initial, newFixture } from './release-fixture.ts';
 import { stepScript } from './step.ts';
 
-const initial = '# Changelog\n\n## [Unreleased]\n\n[Unreleased]: https://example.test/compare/v1.2.11...HEAD\n';
 const entry = '- Protect client identities.';
 const unreleased = initial.replace('## [Unreleased]\n', `## [Unreleased]\n\n### Security\n${entry}\n`);
 const released = initial.replace('## [Unreleased]\n', `## [Unreleased]\n\n## [1.2.12] - 2026-12-03\n\n### Security\n${entry}\n`)
   .replace('v1.2.11...HEAD', 'v1.2.12...HEAD') + '[1.2.12]: https://example.test/compare/v1.2.11...v1.2.12\n';
-const script = stepScript('release-policy.yml', 'Check release metadata');
 
-const fixture = (t: { after: (cleanup: () => void) => void }) => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'release-policy-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const git = (...args: string[]): string =>
-    execFileSync('git', args, { cwd: dir, encoding: 'utf8', env: gitFixtureEnv }).trim();
-  const put = (name: string, value: string) => {
-    const file = path.join(dir, name);
-    mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, value, { mode: name.startsWith('bin/') ? 0o755 : 0o644 });
-  };
-  const commitIndex = () => {
-    git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'test');
-    return git('rev-parse', 'HEAD');
-  };
-  const commit = (...paths: string[]) => {
-    git('add', '-A', '--', 'VERSION', 'CHANGELOG.md', 'src', ...paths);
-    return commitIndex();
-  };
-  git('init', '-qb', 'main');
-  put('VERSION', '1.2.11\n');
-  put('CHANGELOG.md', initial);
-  put('src/app.ts', 'old\n');
-  const prior = commit();
-  git('tag', 'v1.2.11');
-  put('bin/gh', '#!/usr/bin/env bash\nif [[ $* == *"/releases?"* ]]; then echo v1.2.11; exit; fi\n[[ $* == *"branch=main"* && $* == *"event=push"* && $* == *"head_sha=$EXPECTED_BASE"* ]] || exit 1\nprintf "%s\\n" "${VERIFIED:-}"\n');
-  put('bin/curl', '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >>"$RUNNER_TEMP/calls"\n[[ $* != *"/git/refs"* || ${REF_CONFLICT:-} != true ]] || exit 22\nif [[ $* == *"/releases/tags/"* ]]; then printf 404; fi\n');
-  put('bin/docker', [
-    '#!/usr/bin/env bash',
-    'printf "docker %s\\n" "$*" >>"$RUNNER_TEMP/calls"',
-    'digest=$(printf "sha256:%064d" 1)',
-    'case "$*" in',
-    '  *"{{json .Image}}"*) jq -nc --arg sha "${IMAGE_SHA:-$GITHUB_SHA}" --arg version "${IMAGE_VERSION:-$VERSION}" \'{config:{Labels:{"org.opencontainers.image.revision":$sha,"org.opencontainers.image.version":$version}}}\' ;;',
-    '  *"{{.Manifest.Digest}}"*) echo "${REGISTRY_DIGEST:-$digest}" ;;',
-    '  "buildx imagetools inspect $MISSING_IMAGE") echo "not found"; exit 1 ;;',
-    '  "buildx build "*) printf \'{\\n  "containerimage.digest": "%s"\\n}\\n\' "$digest" >"${!#}" ;;',
-    '  "buildx create"*|"buildx imagetools inspect"*) exit 0 ;;',
-    '  *) exit 65 ;;',
-    'esac',
-  ].join('\n'));
-  const run = (options: {
-    base?: string; event?: 'push' | 'pull_request'; labels?: string[]; verified?: string;
-    script?: string; env?: Record<string, string>;
-  } = {}) => {
-    const base = options.base ?? prior;
-    const event = options.event ?? 'pull_request';
-    put('event', JSON.stringify({ before: base, pull_request: { base: { sha: base }, labels: options.labels?.map((name) => ({name})) } }));
-    put('out', '');
-    put('summary', '');
-    put('calls', '');
-    const result = spawnSync('/usr/bin/env', ['bash', '-c', options.script ?? script], {
-      cwd: dir, encoding: 'utf8', env: {
-        ...gitFixtureEnv, PATH: `${dir}/bin${path.delimiter}${gitFixtureEnv.PATH}`,
-        GITHUB_EVENT_NAME: event, GITHUB_EVENT_PATH: path.join(dir, 'event'),
-        GITHUB_SHA: git('rev-parse', 'HEAD'), GITHUB_REF: 'refs/heads/main', DEFAULT_BRANCH: 'main',
-        GITHUB_OUTPUT: path.join(dir, 'out'), GITHUB_STEP_SUMMARY: path.join(dir, 'summary'),
-        GITHUB_SERVER_URL: 'https://example.test', GITHUB_REPOSITORY: 'owner/repo', VERSION_PATH: 'VERSION', CHANGELOG_PATH: 'CHANGELOG.md',
-        CI_WORKFLOW: 'ci.yml', TAG_PREFIX: '',
-        VERIFIED: options.verified ?? '', EXPECTED_BASE: base, EVENT_BASE: base,
-        VERIFIED_BASE: options.verified ?? '', RUNNER_TEMP: dir, GITHUB_API_URL: 'https://api.example.test',
-        ...options.env,
-      },
-    });
-    return { status: result.status, text: result.stdout + result.stderr,
-      outputs: readFileSync(path.join(dir, 'out'), 'utf8'), summary: readFileSync(path.join(dir, 'summary'), 'utf8'),
-      calls: readFileSync(path.join(dir, 'calls'), 'utf8') };
-  };
-  return { git, put, commit, commitIndex, run, prior, read: (file: string) => readFileSync(path.join(dir, file), 'utf8') };
-};
+void test('the hosted workflow runs the tested Node action outside the caller checkout', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/release-policy.yml', import.meta.url), 'utf8');
+  const action = readFileSync(new URL('../release-policy/action.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /^ +uses: kk-forge-engineering\/gh-actions\/release-policy@v6$/m);
+  assert.match(action, /^ +using: node24$/m);
+  assert.match(action, /^ +main: main\.mts$/m);
+});
+
+void test('a release accepts long whitespace runs before the dated section', (t) => {
+  const repo = newFixture(t);
+  repo.put('VERSION', '1.2.12\n');
+  const preamble = '\n'.repeat(50000) + 'x' + ' '.repeat(50000) + 'x\n';
+  repo.put('CHANGELOG.md', preamble + released);
+  repo.commit();
+  const result = repo.run({event: 'push'});
+  assert.equal(result.status, 0, result.text);
+  assert.match(result.outputs, /^release-version=1\.2\.12$/m);
+});
+
+void test('only PRs and pushes with a comparison base on the default branch need metadata', (t) => {
+  const repo = newFixture(t);
+  repo.put('VERSION', 'invalid\n');
+  repo.commit();
+  for (const options of [
+    {env: {GITHUB_EVENT_NAME: 'workflow_dispatch'}},
+    {event: 'push', env: {GITHUB_REF: 'refs/heads/other'}},
+    {event: 'push', base: '0'.repeat(40)},
+  ] as const) {
+    const result = repo.run(options);
+    assert.equal(result.status, 0, result.text);
+    assert.equal(result.outputs, 'release=false\n');
+    assert.equal(result.summary, '');
+  }
+});
+
+void test('release policy rejects an unrelated PR base, a stale checkout and invalid push bases', (t) => {
+  const repo = newFixture(t);
+  repo.put('CHANGELOG.md', unreleased);
+  const head = repo.commit();
+  for (const options of [
+    {base: head},
+    {env: {GITHUB_SHA: repo.prior}},
+    {event: 'push', base: 'HEAD'},
+    {event: 'push', base: 'a'.repeat(40)},
+  ] as const) {
+    const result = repo.run(options);
+    assert.equal(result.status, 1, result.text);
+    assert.equal(result.outputs, 'release=false\n');
+  }
+});
+
+void test('release policy rejects invalid paths, workflow names and tag prefixes', (t) => {
+  const repo = newFixture(t);
+  repo.put('CHANGELOG.md', unreleased);
+  repo.commit();
+  for (const env of [
+    {VERSION_PATH: '../VERSION'}, {CHANGELOG_PATH: './CHANGELOG.md'}, {CHANGELOG_PATH: 'VERSION'},
+    {CI_WORKFLOW: 'owner/ci.yml'}, {TAG_PREFIX: 'part/'},
+  ] as const) {
+    const result = repo.run({env});
+    assert.equal(result.status, 1, JSON.stringify(env));
+    assert.match(result.text, /Invalid (metadata path|release policy inputs)/);
+    assert.equal(result.outputs, 'release=false\n');
+  }
+});
 
 void test('an ordinary source PR needs an entry or its explicit label, then main reports unreleased code', (t) => {
-  const repo = fixture(t);
+  const repo = newFixture(t);
   repo.put('src/app.ts', 'new\n');
   repo.commit();
   const missing = repo.run();
@@ -103,7 +95,7 @@ void test('an ordinary source PR needs an entry or its explicit label, then main
 });
 
 void test('tracked docs, workflows, tests and fixtures count wherever they are kept', (t) => {
-  const repo = fixture(t);
+  const repo = newFixture(t);
   repo.put('Dockerfile', 'FROM scratch\nCOPY README.md /README.md\nCOPY fixtures/example.json /example.json\n');
   repo.put('README.md', 'Packaged instructions\n');
   repo.put('fixtures/example.json', '{}\n');
@@ -128,7 +120,7 @@ void test('tracked docs, workflows, tests and fixtures count wherever they are k
 });
 
 void test('deletions, mode changes, gitlinks and both sides of metadata renames count', (t) => {
-  const repo = fixture(t);
+  const repo = newFixture(t);
   repo.put('README.md', 'Packaged instructions\n');
   const base = repo.commit('README.md');
   repo.git('config', 'diff.ignoreSubmodules', 'all');
@@ -150,7 +142,7 @@ void test('deletions, mode changes, gitlinks and both sides of metadata renames 
 });
 
 void test('only the configured nested metadata paths qualify for CI reuse', (t) => {
-  const repo = fixture(t);
+  const repo = newFixture(t);
   const env = {VERSION_PATH: 'apps/backend/VERSION', CHANGELOG_PATH: 'CHANGELOG.md'};
   repo.put(env.VERSION_PATH, '1.2.11\n');
   const base = repo.commit(env.VERSION_PATH);
@@ -169,7 +161,7 @@ void test('only the configured nested metadata paths qualify for CI reuse', (t) 
 });
 
 void test('an unsuccessful diff never proves a clean tree, even after partial output', (t) => {
-  const repo = fixture(t);
+  const repo = newFixture(t);
   repo.put('CHANGELOG.md', unreleased);
   repo.commit();
   repo.put('bin/git', [
@@ -188,22 +180,112 @@ void test('an unsuccessful diff never proves a clean tree, even after partial ou
   }
 });
 
+void test('failed GitHub queries cannot confirm a release or reuse CI even with partial output', (t) => {
+  const repo = newFixture(t);
+  repo.put('CHANGELOG.md', unreleased);
+  repo.commit();
+  repo.put('bin/gh', '#!/usr/bin/env bash\necho v1.2.11\necho "$EXPECTED_BASE"\nexit 1\n');
+  const result = repo.run({event: 'push', verified: repo.prior});
+  assert.equal(result.status, 0, result.text);
+  assert.equal(result.outputs, 'release=false\n');
+  assert.equal(result.summary, 'Could not read published releases. Unreleased changes could not be checked.\n');
+});
+
+void test('a missing tag list or first parent cannot prove CI reuse or block a push', (t) => {
+  const repo = newFixture(t);
+  repo.put('CHANGELOG.md', unreleased);
+  repo.commit();
+  repo.put('bin/git', [
+    '#!/usr/bin/env bash',
+    'if [[ $1 == tag || $* == "rev-parse HEAD^1" ]]; then exit 1; fi',
+    'exec /usr/bin/env PATH="${PATH#*:}" git "$@"',
+  ].join('\n'));
+  const result = repo.run({event: 'push', verified: repo.prior});
+  assert.equal(result.status, 0, result.text);
+  assert.equal(result.summary, 'No published tag for this artifact.\n');
+  assert.equal(result.outputs, 'release=false\n');
+});
+
+void test('a push compares only published stable tags for its own prefix', (t) => {
+  const repo = newFixture(t);
+  repo.git('tag', 'api-v1.2.10');
+  repo.git('tag', 'api-v1.2.11');
+  repo.git('tag', 'api-v1.2.12-rc.1');
+  repo.put('bin/gh', '#!/usr/bin/env bash\necho v1.2.11\necho api-v1.2.12-rc.1\necho api-v1.2.10\n');
+  repo.put('src/app.ts', 'new\n');
+  repo.commit();
+  const result = repo.run({event: 'push', env: {TAG_PREFIX: 'api-'}});
+  assert.equal(result.status, 0, result.text);
+  assert.equal(result.summary, 'есть невыпущенные изменения с api-v1.2.10\n' +
+    'Release api-v1.2.11 has a tag but no published GitHub Release.\n');
+});
+
+void test('a release rejects malformed versions and downgrades', (t) => {
+  const repo = newFixture(t);
+  for (const version of ['1.2.012', '1.2.12-rc', '1.2.12\n1.2.13', '1.2.9']) {
+    repo.put('VERSION', version + '\n');
+    repo.put('CHANGELOG.md', released.replaceAll('1.2.12', version));
+    repo.commit();
+    const result = repo.run({event: 'push'});
+    assert.equal(result.status, 1, version);
+    assert.match(result.text, /VERSION must (contain one X.Y.Z line|increase)/);
+    assert.equal(result.outputs, 'release=false\n');
+  }
+});
+
+void test('versions above the safe integer limit keep their precision', (t) => {
+  const repo = newFixture(t);
+  repo.put('VERSION', '1.2.9007199254740992\n');
+  const base = repo.commit();
+  repo.put('VERSION', '1.2.9007199254740993\n');
+  repo.put('CHANGELOG.md', released.replaceAll('1.2.12', '1.2.9007199254740993'));
+  repo.commit();
+  const result = repo.run({base, event: 'push'});
+  assert.equal(result.status, 0, result.text);
+  assert.equal(result.outputs, 'release=false\nrelease=true\nrelease-version=1.2.9007199254740993\n');
+});
+
+void test('release notes need a date, comparison links and all entries moved out of Unreleased', (t) => {
+  const repo = newFixture(t);
+  repo.put('CHANGELOG.md', unreleased);
+  const base = repo.commit();
+  repo.put('VERSION', '1.2.12\n');
+  for (const [changelog, message] of [
+    [unreleased, /must update CHANGELOG/],
+    [released.replace('## [Unreleased]', ''), /Keep the Unreleased section/],
+    [released.replace('2026-12-03', '2026-12'), /dated section/],
+    [released.replace('[1.2.12]: ', ''), /comparison links/],
+    [released.replace(entry, '-  '), /needs notes/],
+    [released.replace(entry, '- \u2003'), /needs notes/],
+    [released.replace(entry, '- Another fix.'), /Move all Unreleased entries/],
+    [released.replace('## [Unreleased]', `## [Unreleased]\n${entry}`), /Remove the moved entries/],
+  ] as const) {
+    repo.put('CHANGELOG.md', changelog);
+    repo.commit();
+    const result = repo.run({base, event: 'push'});
+    assert.equal(result.status, 1, result.text);
+    assert.match(result.text, message);
+    assert.equal(result.outputs, 'release=false\n');
+  }
+});
+
 void test('a release moves notes, reuses an exact green base, and refuses a tag on another commit', (t) => {
-  const repo = fixture(t);
+  const repo = newFixture(t);
   repo.put('CHANGELOG.md', unreleased);
   const base = repo.commit();
   repo.put('VERSION', '1.2.12\n');
   repo.put('CHANGELOG.md', released);
   const head = repo.commit();
+  const pr = repo.run({base, verified: base});
+  assert.equal(pr.status, 0, pr.text);
+  assert.equal(pr.outputs, `release=false\nverified-base=${base}\n`);
   const unverified = repo.run({base, event: 'push', verified: repo.prior});
   assert.equal(unverified.status, 0, unverified.text);
   assert.doesNotMatch(unverified.outputs, /verified-base=/);
   const verified = repo.run({base, event: 'push', verified: base});
   assert.equal(verified.status, 0, verified.text);
-  assert.match(verified.outputs, new RegExp(`verified-base=${base}`));
-  assert.ok(verified.summary.includes(base));
-  assert.match(verified.outputs, /release=true/);
-  assert.match(verified.outputs, /release-version=1\.2\.12/);
+  assert.equal(verified.outputs, `release=false\nrelease=true\nrelease-version=1.2.12\nverified-base=${base}\n`);
+  assert.equal(verified.summary, `Metadata-only change. Reused CI for ${base}.\n`);
   repo.git('tag', 'v1.2.12', head);
   assert.equal(repo.run({base, event: 'push'}).status, 0);
   repo.git('tag', '-f', 'v1.2.12', base);
@@ -213,7 +295,7 @@ void test('a release moves notes, reuses an exact green base, and refuses a tag 
 });
 
 void test('a version bump and a source change cannot share a release PR', (t) => {
-  const repo = fixture(t);
+  const repo = newFixture(t);
   repo.put('VERSION', '1.2.12\n');
   repo.put('CHANGELOG.md', released);
   repo.put('src/app.ts', 'mixed\n');
@@ -224,7 +306,7 @@ void test('a version bump and a source change cannot share a release PR', (t) =>
 });
 
 void test('CI rechecks the exact diff before reusing its base', (t) => {
-  const repo = fixture(t);
+  const repo = newFixture(t);
   const proof = stepScript('ci.yml', 'Verify the metadata-only comparison');
   repo.put('CHANGELOG.md', unreleased);
   const base = repo.prior;
@@ -238,8 +320,8 @@ void test('CI rechecks the exact diff before reusing its base', (t) => {
 });
 
 for (const step of ['Pick the version', 'Check the version is still free']) {
-  const checkExistingTag = (t: Parameters<typeof fixture>[0], approvedVersion: string) => {
-    const repo = fixture(t);
+  const checkExistingTag = (t: Parameters<typeof newFixture>[0], approvedVersion: string) => {
+    const repo = newFixture(t);
     repo.put('src/app.ts', 'new\n');
     repo.commit();
     repo.put('bin/mise', '#!/usr/bin/env bash\nprintf "1.2.11\\n"\n');
@@ -268,7 +350,7 @@ for (const step of ['Pick the version', 'Check the version is still free']) {
   });
 
   void test(`${step} accepts a changelog without Release policy approval`, (t) => {
-    const repo = fixture(t);
+    const repo = newFixture(t);
     repo.put('bin/mise', '#!/usr/bin/env bash\nprintf "1.2.12\\n"\n');
     const env = {
       APPROVED_VERSION: '', IS_DEV: 'false', VERSION_TASK: 'version', VERSION: '1.2.12', TAG: 'v1.2.12',
@@ -280,7 +362,7 @@ for (const step of ['Pick the version', 'Check the version is still free']) {
   });
 
   void test(`${step} rejects a version that differs from the approved version`, (t) => {
-    const repo = fixture(t);
+    const repo = newFixture(t);
     repo.put('bin/mise', '#!/usr/bin/env bash\nprintf "1.2.12\\n"\n');
     const result = repo.run({
       script: stepScript('release-image.yml', step),
@@ -292,7 +374,7 @@ for (const step of ['Pick the version', 'Check the version is still free']) {
 }
 
 void test('image release uses the approved version, extracts its notes and refuses a late tag conflict', (t) => {
-  const repo = fixture(t);
+  const repo = newFixture(t);
   repo.put('VERSION', '1.2.12\n');
   repo.put('CHANGELOG.md', released);
   const head = repo.commit();
@@ -325,7 +407,7 @@ void test('image release uses the approved version, extracts its notes and refus
 });
 
 void test('a strict retry reuses only images with the exact revision, version and a registry digest', (t) => {
-  const repo = fixture(t);
+  const repo = newFixture(t);
   const script = stepScript('release-image.yml', 'Build and push');
   const env = { VERSION: '1.2.11', IS_PRIVATE: 'false', IS_DEV: 'false', CHANGELOG_PATH: 'CHANGELOG.md',
     IMAGES: 'test-image . Dockerfile', RAISE_VERSION: 'Raise the version' };
@@ -343,7 +425,7 @@ void test('a strict retry reuses only images with the exact revision, version an
 });
 
 void test('a partial retry builds only the missing image and returns both references in order', (t) => {
-  const repo = fixture(t);
+  const repo = newFixture(t);
   const script = stepScript('release-image.yml', 'Build and push');
   const env = {
     VERSION: '1.2.11', IS_PRIVATE: 'false', IS_DEV: 'false', CHANGELOG_PATH: 'CHANGELOG.md',
