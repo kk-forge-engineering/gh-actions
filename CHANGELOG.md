@@ -7,6 +7,7 @@ Dates come from annotated version tags. The lightweight tag `v4.5.0` has no reco
 
 ### Added
 
+- Check each submission ZIP against its Artel channel’s Chrome Web Store ID with the new `extension-id` action.
 - Pass `input-map` to Release policy to check each independently released part of a monorepo. Declare shared code and dependencies so changes to transitive build inputs reach every affected part.
 - Release policy accepts `package.json` as `version-path`. Omit `version-path` for projects versioned only by tags.
 - Release policy checks links from the root changelog index to the individual changelogs.

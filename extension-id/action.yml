@@ -1,0 +1,12 @@
+name: Check extension IDs
+description: Match every submission ZIP to its Artel channel's Chrome Web Store ID.
+inputs:
+  directory:
+    description: Flat directory containing only the final extension ZIP files
+    required: true
+  channels:
+    description: JSON array of trusted Artel cws_item_id values and their ZIP file names
+    required: true
+runs:
+  using: node24
+  main: main.mts
