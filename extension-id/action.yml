@@ -5,14 +5,8 @@ inputs:
     description: Flat directory containing only the final extension ZIP files
     required: true
   channels:
-    description: JSON array of trusted Artel cws_item_id values and their zips file names
+    description: JSON array of trusted Artel cws_item_id values and their ZIP file names
     required: true
 runs:
-  using: composite
-  steps:
-    - shell: bash
-      env:
-        ZIP_DIRECTORY: ${{ inputs.directory }}
-        CHANNELS: ${{ inputs.channels }}
-        ACTION_DIR: ${{ github.action_path }}
-      run: /usr/bin/python3 -I -B "$ACTION_DIR/check.py"
+  using: node24
+  main: main.mts

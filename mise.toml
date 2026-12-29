@@ -30,16 +30,12 @@ tools = { node = "24" }
 run = "node --test sonarqube-scan/gate-report.test.ts"
 
 [tasks."test:ci"]
-depends = ["test:gate-report", "test:extension-id"]
+depends = ["test:gate-report"]
 run = "npm run test:ci"
-
-[tasks."test:extension-id"]
-description = "Match synthetic submission archives against their channels"
-run = "python3 -I -B workflows-test/extension_id_test.py"
 
 [tasks.test]
 description = "Every test"
-depends = ["test:gate-report", "test:extension-id"]
+depends = ["test:gate-report"]
 run = "node --test workflows-test/*.test.ts"
 
 [tasks.check]

@@ -89,7 +89,7 @@ Call the policy once for each declared changelog using the same map and the matc
 
 ### [Check extension IDs](/extension-id)
 
-Run this action after building the final Chrome Web Store ZIPs and before handing those same files to Artel. Use a clean, separate trusted job on Ubuntu with /usr/bin/python3 (3.9+) and /usr/bin/openssl. Download only the ZIP artifacts. Never run PR code or pass secrets to this job. It reads the archives without extracting them. It makes no API calls.
+Run this action after building the final Chrome Web Store ZIPs and before handing those same files to Artel. Use a clean, separate trusted job on Ubuntu with /usr/bin/unzip (Info-ZIP). The action runs on Node 24. Its tests use /usr/bin/zip to create synthetic archives. Download only the ZIP artifacts. Never run PR code or pass secrets to this job. It reads only the archive directory and the root manifest into memory. It makes no API calls.
 
 - `directory` is a flat directory containing only the submission ZIPs, separate from the outer Artel publication bundle. Use simple file names starting with an ASCII letter, digit or underscore and containing only those characters, dots and hyphens.
 - `channels` is a JSON array. A trusted caller must supply the complete set of extension channels for this submission, with each channel’s current `cws_item_id` from Artel and its expected ZIP names. Never derive the expected ID or file list from the build being checked. Keep Artel credentials out of the build job. An example with synthetic IDs follows.
