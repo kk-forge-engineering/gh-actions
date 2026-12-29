@@ -1,0 +1,18 @@
+name: Check extension IDs
+description: Match every submission ZIP to its Artel channel's Chrome Web Store ID.
+inputs:
+  directory:
+    description: Flat directory containing only the final extension ZIP files
+    required: true
+  channels:
+    description: JSON array of trusted Artel cws_item_id values and their zips file names
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        ZIP_DIRECTORY: ${{ inputs.directory }}
+        CHANNELS: ${{ inputs.channels }}
+        ACTION_DIR: ${{ github.action_path }}
+      run: /usr/bin/python3 -I -B "$ACTION_DIR/check.py"

@@ -87,6 +87,22 @@ Call the policy once for each declared changelog using the same map and the matc
 
 - [SonarQube scan](/sonarqube-scan)
 
+### [Check extension IDs](/extension-id)
+
+Run this action after building the final Chrome Web Store ZIPs and before handing those same files to Artel. Use a clean, separate trusted job on Ubuntu with /usr/bin/python3 (3.9+) and /usr/bin/openssl. Download only the ZIP artifacts. Never run PR code or pass secrets to this job. It reads the archives without extracting them. It makes no API calls.
+
+- `directory` is a flat directory containing only the submission ZIPs, separate from the outer Artel publication bundle. Use simple file names starting with an ASCII letter, digit or underscore and containing only those characters, dots and hyphens.
+- `channels` is a JSON array. A trusted caller must supply the complete set of extension channels for this submission, with each channel’s current `cws_item_id` from Artel and its expected ZIP names. Never derive the expected ID or file list from the build being checked. Keep Artel credentials out of the build job. An example with synthetic IDs follows.
+
+```json
+[
+  {"cws_item_id":"abcdefghijklmnopabcdefghijklmnop","zips":["a.zip","a-localized.zip"]},
+  {"cws_item_id":"ponmlkjihgfedcbaponmlkjihgfedcba","zips":["b.zip"]}
+]
+```
+
+Each ZIP must have one root `manifest.json` with a base64 DER public key. The action derives the Chrome ID from the first 16 bytes of its SHA-256 digest. A mismatch, missing or extra file, duplicate assignment or missing store ID fails the check. A pre-store development ID (`own_extension_id`) cannot authorize a submission, even during a key transition. The caller must verify the channel data is current and prevent replacement of the checked files before submission.
+
 ## Checks
 
 `mise run check` runs the linters and tests in [mise.toml](/mise.toml). The tests run [gate-report.ts](/sonarqube-scan/gate-report.ts) against a fake SonarQube, and steps of the workflows against fake commands, such as `gh` and `docker`. The CI workflow runs `mise run check:ci` on every push to a PR of this repo and to `main`. This check runs Oxlint and requires at least 80% line coverage and 80% branch coverage. `mise run setup` installs Oxlint, `tsc` and the Node types.
